@@ -179,7 +179,7 @@ html, body { width: 100%; max-width: 100vw; overflow-x: hidden; }
 <div class="ip-modal" id="queue-modal">
   <div class="ip-box">
     <div class="ip-title">📋 Play Queue</div>
-    <div class="ip-sub">Folders waiting to play</div>
+    <div class="ip-sub">Folders and songs waiting to play</div>
     <div id="queue-list" style="background:var(--surface-2); padding:16px; border-radius:10px; text-align:center; color:var(--text-mute); margin-bottom:16px;">Queue is empty.</div>
     <div class="ip-actions">
       <button class="ip-cancel" style="background:var(--red); color:#fff;" onclick="clearQueue()">Clear Queue</button>
@@ -355,7 +355,7 @@ async function refreshIP(){
     const j = await get('/api/getip?refresh=1');
     document.getElementById('ip-current').textContent = j.ip || 'Not Found';
     document.getElementById('ip-input').value = j.ip || '';
-    toast('IP updated');
+    toast(j.ip && j.ip !== 'Not Found' ? 'IP updated' : 'Google Home not found', !j.ip || j.ip === 'Not Found');
   }catch(e){
     toast('Failed to scan', true);
   }
@@ -383,6 +383,15 @@ function toast(msg, err){
 
 // --- PLAYBACK LOGIC ---
 let localQueue = [], localIndex = 0, localFolder = '';
+let localPlayToken = 0, localLoadRequest = 0;
+function shuffleArray(items){
+  const out = items.slice();
+  for(let i=out.length-1;i>0;i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [out[i],out[j]] = [out[j],out[i]];
+  }
+  return out;
+}
 async function fetchQueue(folder){
   try {
     const [names, urls] = await Promise.all([
@@ -390,41 +399,72 @@ async function fetchQueue(folder){
       get('/api/urls?folder='+encodeURIComponent(folder))
     ]);
     if(!Array.isArray(names) || !Array.isArray(urls)) return [];
-    return names.map((n, i) => {
-      let u = urls[i];
-      try{ const p = new URL(u); u = p.pathname + p.search; }catch(e){}
-      return {name: n, url: u + (u.includes('?') ? '&' : '?') + 'transcode=1'};
-    });
+    if(names.length !== urls.length){
+      toast('Song list changed while loading. Refresh and try again.', true);
+      return [];
+    }
+    return names.map((name, i) => {
+      let url = urls[i];
+      if(!url) return null;
+      try{
+        const parsed = new URL(url);
+        url = parsed.pathname + parsed.search;
+      }catch(e){}
+      if(!url) return null;
+      url += (url.includes('?') ? '&' : '?') + 'transcode=1';
+      return {name, url, folder, index:i};
+    }).filter(Boolean);
   } catch(e) { return []; }
 }
 function playLocal(queue, index, folder){
+  if(!Array.isArray(queue) || !Number.isInteger(index) || index < 0 || index >= queue.length){
+    toast('Song not found', true); return;
+  }
   localQueue = queue; localIndex = index; localFolder = folder;
   const song = queue[index];
-  if(!song){ toast('Not found', true); return; }
-  
-  const a = $('#audio'); 
+  const token = ++localPlayToken;
+  const a = $('#audio');
   const vol = (typeof currentVol !== 'undefined' && !isNaN(currentVol)) ? currentVol : 60;
-  a.src = song.url; 
+  a.pause();
+  a.src = song.url;
   a.volume = vol / 100;
   a.load();
-  
-  a.play().catch(e => console.log('Autoplay blocked', e));
-  
-  CURRENT_FOLDER = folder; CURRENT_INDEX = index;
-  updateNowPlaying(song.name, folder, true);
-  applyPlayingHighlight(folder, index);
+  a.onended = () => {
+    if(token !== localPlayToken || MODE !== 'phone') return;
+    if(localIndex + 1 < localQueue.length) nextLocal();
+    else updateNowPlaying(null, null, false);
+  };
+  a.play().catch(() => {
+    if(token === localPlayToken) toast('Tap Play to start audio', true);
+  });
+  CURRENT_FOLDER = song.folder || folder;
+  CURRENT_INDEX = Number.isInteger(song.index) ? song.index : index;
+  updateNowPlaying(song.name, CURRENT_FOLDER, true);
+  applyPlayingHighlight(CURRENT_FOLDER, CURRENT_INDEX);
 }
-function nextLocal(){ if(localIndex + 1 < localQueue.length) playLocal(localQueue, localIndex + 1, localFolder); else toast('End'); }
-function prevLocal(){ if(localIndex > 0) playLocal(localQueue, localIndex - 1, localFolder); else toast('Start'); }
-$('#audio').addEventListener('ended', () => {
-  if(MODE === 'phone' && localIndex + 1 < localQueue.length) nextLocal();
-  else updateNowPlaying(null, null, false);
-});
-
+function nextLocal(){
+  if(localIndex + 1 < localQueue.length) playLocal(localQueue, localIndex + 1, localFolder);
+  else toast('End of playlist');
+}
+function prevLocal(){
+  const a = $('#audio');
+  if(a && a.src && a.currentTime > 3){
+    a.currentTime = 0;
+    return;
+  }
+  if(localIndex > 0) playLocal(localQueue, localIndex - 1, localFolder);
+  else toast('Start of playlist');
+}
 // --- ACTIONS ---
 async function act(a){
   if(MODE === 'phone'){
-    if(a === 'stop'){ $('#audio').pause(); $('#audio').src = ''; updateNowPlaying(null, null, false); return; }
+    if(a === 'stop'){
+      localLoadRequest++; localPlayToken++;
+      $('#audio').pause(); $('#audio').removeAttribute('src'); $('#audio').load();
+      localQueue = []; localIndex = 0; localFolder = '';
+      CURRENT_FOLDER = null; CURRENT_INDEX = null;
+      updateNowPlaying(null, null, false); return;
+    }
     if(a === 'next') return nextLocal();
     if(a === 'prev') return prevLocal();
   }
@@ -547,20 +587,32 @@ async function playOne(fEnc, idx){
   toast('Playing...');
   LAST_PLAY_REQUEST = Date.now();
   const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
-  if(MODE === 'phone'){ const q = await fetchQueue(folder); playLocal(q, idx, folder); return; }
+  if(MODE === 'phone'){
+    const request = ++localLoadRequest;
+    const q = await fetchQueue(folder);
+    if(request !== localLoadRequest) return;
+    playLocal(q, idx, folder); return;
+  }
   updateNowPlaying('Starting...', folder, true);
   $('#pp-btn').textContent = '\u23F3';
-  await post('/api/play-one', 'folder='+fEnc+'&index='+idx);
+  const r = await post('/api/play-one', 'folder='+fEnc+'&index='+idx);
+  if(r.error){ toast(r.error, true); return; }
   [1500, 3000, 5000].forEach(ms => setTimeout(()=>loadStatus(true), ms));
 }
 async function playFolder(fEnc){
   toast('Connecting to speaker...');
   LAST_PLAY_REQUEST = Date.now();
   const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
-  if(MODE === 'phone'){ const q = await fetchQueue(folder); playLocal(q, 0, folder); return; }
+  if(MODE === 'phone'){
+    const request = ++localLoadRequest;
+    const q = await fetchQueue(folder);
+    if(request !== localLoadRequest) return;
+    playLocal(q, 0, folder); return;
+  }
   updateNowPlaying('Starting...', folder, true);
   $('#pp-btn').textContent = '\u23F3';
-  await post('/api/play-folder', 'folder='+fEnc);
+  const r = await post('/api/play-folder', 'folder='+fEnc);
+  if(r.error){ toast(r.error, true); return; }
   [1500, 3000, 5000].forEach(ms => setTimeout(()=>loadStatus(true), ms));
 }
 async function playRandom(fEnc){
@@ -568,15 +620,17 @@ async function playRandom(fEnc){
   LAST_PLAY_REQUEST = Date.now();
   const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
   if(MODE === 'phone'){
+    const request = ++localLoadRequest;
     const q = await fetchQueue(folder);
+    if(request !== localLoadRequest) return;
     if(!q.length){ toast('No songs', true); return; }
-    const start = Math.floor(Math.random() * q.length);
-    playLocal(q, start, folder);
+    playLocal(shuffleArray(q), 0, folder);
     return;
   }
   updateNowPlaying('Starting...', folder, true);
   $('#pp-btn').textContent = '\u23F3';
-  await post('/api/random', 'folder='+fEnc);
+  const r = await post('/api/random', 'folder='+fEnc);
+  if(r.error){ toast(r.error, true); return; }
   [1500, 3000, 5000].forEach(ms => setTimeout(()=>loadStatus(true), ms));
 }
 async function queueFolder(fEnc){
@@ -690,9 +744,11 @@ async function dayPlayFolder(day, folder){
   LAST_PLAY_REQUEST = Date.now();
   
   if(MODE === 'phone'){
+    const request = ++localLoadRequest;
     const q = await fetchQueue(folder);
-    if(!q || !q.length){ toast('No songs', true); return; }
-    playLocal(q, Math.floor(Math.random()*q.length), folder);
+    if(request !== localLoadRequest) return;
+    if(!q.length){ toast('No songs', true); return; }
+    playLocal(shuffleArray(q), 0, folder);
     return;
   }
   
@@ -721,14 +777,13 @@ async function dayPlayAll(dayKey){
   if(!folders || !folders.length){ toast('No folders assigned', true); return; }
   
   if(MODE === 'phone'){
-    let all = [];
-    for(const f of folders){
-      const q = await fetchQueue(f);
-      all = all.concat(q);
-    }
+    const request = ++localLoadRequest;
+    const lists = await Promise.all(folders.map(f => fetchQueue(f)));
+    if(request !== localLoadRequest) return;
+    const all = lists.flat();
     if(!all.length){ toast('No songs', true); return; }
-    all.sort(()=>Math.random()-0.5);
-    playLocal(all, 0, folders[0]);
+    const shuffled = shuffleArray(all);
+    playLocal(shuffled, 0, shuffled[0].folder || folders[0]);
     return;
   }
   
