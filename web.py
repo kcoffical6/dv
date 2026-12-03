@@ -408,6 +408,15 @@ class H(BaseHTTPRequestHandler):
                             results.append({'folder': folder, 'index': positions[name], 'name': name})
                 return self._json(results)
             if p == '/api/folders': return self._json([x for x in run_out(['folders'], 20).strip().split('\n') if x])
+            if p == '/api/playlist':
+                folder = q.get('folder',[''])[0]
+                ok, out, err = run_sync(['playlist', folder], timeout=25)
+                if not ok:
+                    return self._json({'error': (err or 'Unable to load playlist').strip()}, 502)
+                try:
+                    return self._json(json.loads(out))
+                except Exception:
+                    return self._json({'error': 'Invalid playlist response'}, 502)
             if p == '/api/songs': return self._json([x for x in run_out(['songs', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
             if p == '/api/urls': return self._json([x for x in run_out(['urls', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
             if p == '/api/status':
