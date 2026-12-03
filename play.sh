@@ -54,7 +54,7 @@ find_google_home_ip_by_mac() {
     fi
 
     if [ -n "$found" ] && python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$found" >/dev/null 2>&1; then
-        printf '%s\\n' "$found"
+        printf '%s\n' "$found"
         return 0
     fi
     return 1
@@ -64,7 +64,7 @@ save_device_ip() {
     local ip="$1"
     [ -n "$ip" ] || return 1
     DEVICE_IP="$ip"
-    printf '%s\\n' "$DEVICE_IP" > "$STATE_DIR/device_ip"
+    printf '%s\n' "$DEVICE_IP" > "$STATE_DIR/device_ip"
 }
 
 # MAC lookup is authoritative. Chromecast discovery is a fallback when
