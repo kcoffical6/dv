@@ -250,6 +250,7 @@ class H(BaseHTTPRequestHandler):
                     return self._json({'error':'no songs found'}, 400)
                 _r.shuffle(all_urls)
                 
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 dayq = os.path.expanduser("~/.player/day_queue.txt")
                 with open(dayq, 'w', encoding='utf-8') as f:
                     for fld, u in all_urls:
@@ -269,6 +270,7 @@ class H(BaseHTTPRequestHandler):
                 if not folder:
                     return self._json({'error': 'folder required'}, 400)
                 # Mirror play-folder: clear the queue so stale entries don't replay after shuffle ends
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qfile = os.path.expanduser("~/.player/queue.txt")
                 with open(qfile, "w") as f: f.write(folder + "\n")
                 _spawn(['_run', folder, 'random'])
@@ -293,6 +295,7 @@ class H(BaseHTTPRequestHandler):
                 folder = form.get('folder',[''])[0]
                 if not folder:
                     return self._json({'error': 'folder required'}, 400)
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qfile = os.path.expanduser("~/.player/queue.txt")
                 with open(qfile, "w") as f: f.write(folder + "\n")
                 _spawn(['_run', folder, '0'])
@@ -402,7 +405,7 @@ class H(BaseHTTPRequestHandler):
                 if not term:
                     return self._json([])
                 out = run_out(['search', term], timeout=35)
-                paths = [line for line in out.splitlines() if line]
+                paths = [line for line in out.splitlines() if line][:200]
                 grouped = {}
                 for relpath in paths:
                     if '/' in relpath:
