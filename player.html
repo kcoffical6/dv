@@ -537,6 +537,36 @@ async function loadStatus(forceScroll = false){
 }
 
 // --- DATA LOADING ---
+let searchTimer = null, searchRequestId = 0;
+function clearSearch(){
+  const input = $('#q');
+  input.value = '';
+  $('#clr').classList.remove('show');
+  searchRequestId++;
+  loadFolders();
+}
+async function performSearch(term){
+  const query = term.trim();
+  if(!query){ loadFolders(); return; }
+  const requestId = ++searchRequestId;
+  const list = $('#list');
+  list.innerHTML = '<div class="skeleton">Searching...</div>';
+  const results = await get('/api/search?q='+encodeURIComponent(query));
+  if(requestId !== searchRequestId) return;
+  if(!Array.isArray(results) || !results.length){
+    list.innerHTML = '<div class="empty">No matching songs found.</div>';
+    return;
+  }
+  list.innerHTML = results.map((item, i) => {
+    const fEnc = encodeURIComponent(item.folder);
+    return '<div class="song" data-folder="'+esc(item.folder)+'" data-idx="'+item.index+'" onclick="playOne(\\''+fEnc+'\\', '+item.index+')">'+
+      '<div class="song-idx">'+(i+1)+'</div>'+
+      '<div class="song-name">'+esc(item.name)+'</div>'+
+      '<div class="song-folder" style="font-size:10px;color:var(--text-mute);">'+esc(item.folder)+'</div>'+
+      '<button class="song-play" onclick="event.stopPropagation();playOne(\\''+fEnc+'\\', '+item.index+')">▶</button>'+
+    '</div>';
+  }).join('');
+}
 async function loadFolders(){
   const list = $('#list'); list.innerHTML = '<div class="skeleton">Loading...</div>';
   const raw = await get('/api/folders');
@@ -650,6 +680,12 @@ async function queueSong(fEnc, idx){
 // --- INIT ---
 
 loadFolders();
+$('#q').addEventListener('input', () => {
+  const value = $('#q').value;
+  $('#clr').classList.toggle('show', !!value);
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => performSearch(value), 350);
+});
 
 loadStatus();
 setTimeout(() => { get('/api/battery').then(b => { if(b && b.percentage !== undefined) { $('#bat-pct').textContent = b.percentage + '%'; } }); }, 1000);
