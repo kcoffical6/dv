@@ -268,6 +268,7 @@ request_control() {
     n=$(cat "$file" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
     printf '%s\n' "$((n+1))" > "${file}.tmp.$$"
     mv "${file}.tmp.$$" "$file"
+    rm -f "$lock/pid"
     rmdir "$lock" 2>/dev/null
 }
 consume_control() {
@@ -286,6 +287,7 @@ consume_control() {
         mv "${file}.tmp.$$" "$file"
         result=0
     fi
+    rm -f "$lock/pid"
     rmdir "$lock" 2>/dev/null
     return "$result"
 }
