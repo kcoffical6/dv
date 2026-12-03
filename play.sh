@@ -186,10 +186,27 @@ ensure_cache() {
 
 cmd_folders() {
     local out="$CACHE_DIR/folders.txt" force="$1"
-    if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt $CACHE_TTL ]; then
-        rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --dirs-only 2>/dev/null | sed 's|/$||' > "$out"
-        local rson=$(rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --files-only 2>/dev/null | head -1)
-        [ -n "$rson" ] && sed -i "1i $ROOT_LABEL" "$out"
+    if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt "$CACHE_TTL" ]; then
+        local dirs_tmp="${out}.dirs.$$" files_tmp="${out}.files.$$" sorted_tmp="${out}.sorted.$$"
+        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --dirs-only 2>/dev/null > "$dirs_tmp"; then
+            rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
+            [ -f "$out" ] && cat "$out"
+            return 0
+        fi
+        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --files-only 2>/dev/null > "$files_tmp"; then
+            rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
+            [ -f "$out" ] && cat "$out"
+            return 0
+        fi
+        sed -i 's|/$||' "$dirs_tmp"
+        sort -f -V "$dirs_tmp" > "$sorted_tmp"
+        if [ -s "$files_tmp" ]; then
+            { printf '%s\n' "$ROOT_LABEL"; cat "$sorted_tmp"; } > "${out}.tmp.$$"
+        else
+            cat "$sorted_tmp" > "${out}.tmp.$$"
+        fi
+        mv "${out}.tmp.$$" "$out"
+        rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
     fi
     cat "$out"
 }
