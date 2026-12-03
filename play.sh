@@ -215,11 +215,16 @@ cmd_songs() { ensure_cache "$1" "$2"; cut -f1 "$CACHE_DIR/songs_$(key_of "$1").t
 cmd_urls()  { ensure_cache "$1" "$2"; cut -f2 "$CACHE_DIR/songs_$(key_of "$1").tsv"; }
 
 cmd_search() {
-    local out="$CACHE_DIR/all.txt"
+    local out="$CACHE_DIR/all.txt" tmp="${CACHE_DIR}/all.txt.tmp.$$"
     if [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt 1800 ]; then
-        rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --recursive --files-only 2>/dev/null > "$out"
+        if rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --recursive --files-only 2>/dev/null > "$tmp"; then
+            mv "$tmp" "$out"
+        else
+            rm -f "$tmp"
+            [ -f "$out" ] || return 1
+        fi
     fi
-    grep -i -- "$1" "$out"
+    grep -iF -- "$1" "$out"
 }
 
 
