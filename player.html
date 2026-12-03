@@ -310,6 +310,7 @@ function toggleMute(){
 // --- MODE ---
 function setMode(mode){
   if(MODE === mode) return;
+  localLoadRequest++; localPlayToken++;
   MODE = mode; localStorage.setItem('mode', mode);
   document.getElementById('mode-hall').classList.toggle('active', mode === 'hall');
   document.getElementById('mode-phone').classList.toggle('active', mode === 'phone');
@@ -488,7 +489,8 @@ loadStatus(); }, 400);
 function updateNowPlaying(title, folder, playing){
   const t1 = $('#np-title'), f1 = $('#np-folder'), art = $('#np-art');
   if(!title){ t1.textContent = 'Nothing playing'; t1.classList.add('idle'); f1.textContent = 'Pick a folder'; art.textContent = '🎵'; $('#pp-btn').textContent = '▶'; return; }
-  t1.textContent = decodeURIComponent(title); t1.classList.remove('idle'); f1.textContent = folder || '';
+  try { t1.textContent = decodeURIComponent(title); } catch(e) { t1.textContent = title; }
+  t1.classList.remove('idle'); f1.textContent = folder || '';
   art.textContent = playing ? '♫' : '🎵'; $('#pp-btn').textContent = playing ? '⏸' : '▶';
 }
 let LAST_SCROLL_TIME = 0;
