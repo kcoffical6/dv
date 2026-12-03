@@ -547,28 +547,46 @@ case "$1" in
 
             echo "[$(date '+%H:%M:%S')] DayAll [$((i+1))/$total]: $name" >> "$STATE_DIR/loop.log"
             
-            # Use cast_retry with content-type
             if ! cast_play "$url"; then
-                echo "[$(date '+%H:%M:%S')] Cast failed. Retrying in 3s..." >> "$STATE_DIR/loop.log"
-                sleep 3
-                cast_play "$url"
+                sleep 2
+                if ! cast_play "$url"; then
+                    echo "[$(date '+%H:%M:%S')] Day queue load failed: $name" >> "$STATE_DIR/loop.log"
+                    i=$((i+1))
+                    continue
+                fi
             fi
 
-            sleep 3 # Grace period for buffer
-            miss=0
+            local seen_active=0 misses=0 startup_checks=0 load_retries=0 status
             while true; do
-                if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; cast_stop; set_playing 0; exit 0; fi
-                if consume_control "$SIG_NEXT"; then cast_stop; sleep 1; i=$((i+1)); break; fi
-                if consume_control "$SIG_PREV"; then cast_stop; sleep 1; i=$((i-1)); [ "$i" -lt 0 ] && i=0; break; fi
-                
-                if is_playing; then 
-                    miss=0 
-                else
-                    miss=$((miss+1))
-                    if [ -f "$PAUSED_FILE" ]; then miss=0; sleep 1; continue; fi
-                    if [ "$miss" -ge 4 ]; then i=$((i+1)); break; fi
+                if [ -f "$SIG_STOP" ]; then
+                    rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
+                    cast_stop; set_playing 0; exit 0
                 fi
-                sleep 1
+                if consume_control "$SIG_NEXT"; then cast_stop; i=$((i+1)); break; fi
+                if consume_control "$SIG_PREV"; then
+                    cast_stop; i=$((i-1)); [ "$i" -lt 0 ] && i=0; break
+                fi
+                if [ -f "$PAUSED_FILE" ]; then sleep 1; continue; fi
+
+                status="$(cast_status)"
+                if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
+                    seen_active=1; misses=0; startup_checks=0
+                elif [ "$seen_active" -eq 1 ]; then
+                    misses=$((misses+1))
+                    if [ "$misses" -ge 6 ]; then i=$((i+1)); break; fi
+                else
+                    startup_checks=$((startup_checks+1))
+                    if [ "$startup_checks" -ge 15 ]; then
+                        load_retries=$((load_retries+1))
+                        if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                            startup_checks=0
+                        else
+                            echo "[$(date '+%H:%M:%S')] Day queue track never became active: $name" >> "$STATE_DIR/loop.log"
+                            i=$((i+1)); break
+                        fi
+                    fi
+                fi
+                sleep 2
             done
         done
         rm -f "$DAYQ"
