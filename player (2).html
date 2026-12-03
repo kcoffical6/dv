@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0a0e14">
+<title>Devotional Player</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0a0e14;--surface:#131820;--surface-2:#1a2029;--surface-3:#232a35;--border:#1f2731;--border-hi:#2d3743;--text:#e8eef5;--text-dim:#8b95a5;--text-mute:#5a6472;--accent:#22d67e;--accent-dim:#16874f;--accent-glow:rgba(34,214,126,0.15);--purple:#8b6eff;--purple-dim:#5c4ab0;--red:#ef4444;--radius:14px;--radius-sm:10px;}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0;}
+body{font-family:'Inter','Noto Sans Kannada',sans-serif;background:var(--bg);color:var(--text);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;overflow-x:hidden;padding-bottom:300px;}
+body::before{content:'';position:fixed;top:0;left:0;right:0;height:400px;background:radial-gradient(ellipse at top,rgba(34,214,126,0.08),transparent 70%);pointer-events:none;z-index:0;}
+.container{position:relative;z-index:1;max-width:900px;margin:0 auto;padding:0 16px;}
+.topbar{position:sticky;top:0;z-index:50;background:rgba(10,14,20,0.85);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-bottom:1px solid var(--border);padding:14px 0;margin-bottom:20px;}
+.topbar-inner{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:900px;margin:0 auto;padding:0 16px;}
+.icon-btn{width:40px;height:40px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .15s;}
+.icon-btn:active{transform:scale(0.94);}
+.mode-switch{display:inline-flex;background:var(--surface-2);border:1px solid var(--border);border-radius:11px;padding:3px;gap:2px;}
+.mode-switch button{border:0;background:transparent;color:var(--text-dim);padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:5px;transition:all .15s;}
+.mode-switch button.active{background:var(--accent);color:#0a0e14;box-shadow:0 2px 12px var(--accent-glow);}
+.mode-switch button.active.phone{background:var(--purple);color:#fff;}
+.battery{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--text-dim);padding:8px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;}
+.battery.charging{color:var(--accent);border-color:var(--accent-dim);}
+.battery.low{color:var(--red);border-color:var(--red);}
+.search-wrap{position:relative;margin-bottom:20px;}
+.search-input{width:100%;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:15px 46px;border-radius:var(--radius);font-size:15px;outline:none;transition:all .2s;}
+.search-input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-glow);}
+.search-icon{position:absolute;left:16px;top:50%;transform:translateY(-50%);color:var(--text-mute);}
+.search-clear{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:32px;height:32px;border-radius:8px;background:var(--surface-3);border:0;color:var(--text-dim);cursor:pointer;display:none;align-items:center;justify-content:center;}
+.search-clear.show{display:flex;}
+.folder{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;overflow:hidden;}
+.folder.is-root{border-color:var(--purple-dim);background:linear-gradient(135deg,rgba(139,110,255,0.05),var(--surface));}
+.folder.playing{border-color:var(--accent);background:linear-gradient(135deg,rgba(34,214,126,0.08),var(--surface));box-shadow:0 0 0 1px rgba(34,214,126,0.15);}
+.folder-hd{display:flex;align-items:center;gap:12px;padding:14px 16px;cursor:pointer;user-select:none;}
+.folder-icon{width:40px;height:40px;border-radius:10px;background:var(--surface-3);display:flex;align-items:center;justify-content:center;font-size:18px;}
+.folder-info{flex:1;min-width:0;}
+.folder-name{font-size:15px;font-weight:600;word-break:break-word;margin-bottom:2px;}
+.folder-meta{font-size:12px;color:var(--text-mute);}
+.folder-chevron{color:var(--text-mute);font-size:12px;transition:transform .25s;}
+.folder.open .folder-chevron{transform:rotate(90deg);color:var(--accent);}
+.folder-actions{display:flex;gap:6px;padding:0 16px 14px;border-bottom:1px solid var(--border);}
+.fa-btn{flex:1;border:0;padding:10px 12px;border-radius:var(--radius-sm);font-weight:600;font-size:13px;cursor:pointer;color:#fff;display:flex;align-items:center;justify-content:center;gap:6px;transition:all .15s;}
+.fa-play{background:var(--accent);color:#0a0e14;}
+.fa-shuf{background:var(--surface-3);}
+.fa-queue{background:var(--purple);flex:0.6;}
+.songs{max-height:0;overflow:hidden;transition:max-height .35s ease;}
+.folder.open .songs{max-height:6000px;padding:8px 0;}
+.song{display:flex;align-items:center;gap:12px;padding:11px 16px;cursor:pointer;position:relative;}
+.song:hover{background:var(--surface-2);}
+.song.playing{background:linear-gradient(90deg,rgba(34,214,126,0.12),transparent);}
+.song.playing::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);}
+.song-idx{width:28px;font-size:12px;color:var(--text-mute);font-weight:600;text-align:right;flex-shrink:0;}
+.song.playing .song-idx{color:var(--accent);}
+.song-name{flex:1;font-size:14px;word-break:break-word;}
+.song.playing .song-name{color:var(--accent);font-weight:600;}
+.song-play{width:34px;height:34px;border-radius:50%;background:var(--surface-3);border:0;color:var(--text);font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+.song-play:hover{background:var(--accent);color:#0a0e14;}
+.song-next{background:transparent;color:var(--purple);font-size:18px;width:30px;margin-right:-5px;}
+.skeleton,.empty{padding:40px 20px;text-align:center;color:var(--text-mute);font-size:14px;}
+.player{position:fixed;left:0;right:0;bottom:0;background:rgba(19,24,32,0.95);backdrop-filter:blur(24px);border-top:1px solid var(--border);padding:12px 16px calc(12px + env(safe-area-inset-bottom));z-index:100;}
+.now-playing{display:flex;align-items:center;gap:10px;padding:4px 0 12px;border-bottom:1px solid var(--border);margin-bottom:12px;}
+.np-art{width:40px;height:40px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent-dim));display:flex;align-items:center;justify-content:center;font-size:18px;}
+.np-info{flex:1;min-width:0;}
+.np-title{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.np-folder{font-size:11px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.vol-row{display:flex;align-items:center;gap:4px;margin-bottom:12px;justify-content:center;flex-wrap:nowrap;padding:0 2px;}
+.vol-btn{flex:1 1 0;min-width:0;height:42px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);color:var(--text-dim);font-size:13px;font-weight:700;letter-spacing:.02em;cursor:pointer;transition:background .18s ease,color .18s ease,border-color .18s ease,box-shadow .18s ease,transform .12s cubic-bezier(.2,.8,.2,1);display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent;user-select:none;position:relative;overflow:hidden;}
+.vol-btn::after{content:'';position:absolute;inset:0;background:radial-gradient(circle at center,rgba(34,214,126,0.35),transparent 70%);opacity:0;transition:opacity .35s ease;pointer-events:none;}
+.vol-btn.tap::after{opacity:1;transition:none;}
+.vol-btn:active{transform:scale(0.92);}
+.vol-btn.filled{background:linear-gradient(180deg,rgba(34,214,126,0.18),rgba(34,214,126,0.08));border-color:rgba(34,214,126,0.35);color:var(--text);}
+.vol-btn.active{background:linear-gradient(180deg,var(--accent),var(--accent-dim));border-color:var(--accent);color:#04140b;box-shadow:0 0 0 1px rgba(34,214,126,0.35),0 4px 18px rgba(34,214,126,0.35),inset 0 1px 0 rgba(255,255,255,0.15);transform:translateY(-1px);}
+.vol-btn.active:active{transform:translateY(0) scale(0.92);}
+.vol-btn.mute{flex:0 0 auto;min-width:42px;padding:0 6px;font-size:15px;}
+.vol-btn.mute.active{background:linear-gradient(180deg,#3a1218,#2a0c10);border-color:var(--red);color:#ff8a8a;box-shadow:0 0 0 1px rgba(239,68,68,0.35),0 4px 18px rgba(239,68,68,0.25);}
+.vol-btn.mute.filled{background:var(--surface-3);border-color:var(--border-hi);color:var(--text);}
+.controls{display:flex;justify-content:center;gap:12px;}
+.ctrl{width:52px;height:52px;border-radius:50%;background:var(--surface-2);border:1px solid var(--border);color:var(--text);font-size:18px;display:flex;align-items:center;justify-content:center;}
+.ctrl.main{width:60px;height:60px;background:var(--accent);color:#0a0e14;font-size:22px;border:0;}
+.ctrl.danger{color:#ff8080;width:44px;height:44px;}
+.ip-modal{position:fixed;inset:0;background:rgba(0,0,0,0.8);backdrop-filter:blur(6px);z-index:999;display:none;align-items:center;justify-content:center;padding:20px;}
+.ip-modal.show{display:flex;}
+.ip-box{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:24px;max-width:360px;width:100%;}
+.ip-title{font-size:18px;font-weight:700;margin-bottom:6px;}
+.ip-sub{font-size:13px;color:var(--text-dim);margin-bottom:20px;}
+.ip-actions{display:flex;gap:8px;}
+.ip-actions button{flex:1;border:0;padding:12px;border-radius:10px;font-weight:600;font-size:14px;cursor:pointer;}
+.toast{position:fixed;top:80px;left:50%;transform:translateX(-50%);background:var(--surface-3);border:1px solid var(--border-hi);padding:12px 20px;border-radius:12px;font-weight:600;opacity:0;transition:all .3s;pointer-events:none;z-index:999;}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+
+.progress-bar-container{ display: none; width: 100%; height: 6px; background: var(--surface-3); border-radius: 3px; margin-bottom: 8px; cursor: pointer; position: relative; }
+.progress-bar-container.show{ display: block; }
+.progress-bar-fill{ height: 100%; background: var(--accent); border-radius: 3px; width: 0%; transition: width 1s linear; }
+.progress-time{ display: none; justify-content: space-between; font-size: 11px; color: var(--text-dim); margin-bottom: 12px; font-weight: 500; }
+.progress-time.show{ display: flex; }
+
+</style>
+
+<style>
+.days-view{padding-bottom:20px;}
+.day-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;overflow:hidden;}
+.day-card.playing{border-color:var(--accent);box-shadow:0 0 0 1px rgba(34,214,126,0.2);}
+.day-hd{display:flex;align-items:center;gap:12px;padding:16px;cursor:pointer;user-select:none;}
+.day-icon{width:44px;height:44px;border-radius:12px;background:var(--surface-3);display:flex;align-items:center;justify-content:center;font-size:20px;}
+.day-info{flex:1;min-width:0;}
+.day-name{font-size:17px;font-weight:700;margin-bottom:2px;}
+.day-meta{font-size:12px;color:var(--text-mute);}
+.day-play-all{width:40px;height:40px;border-radius:10px;background:var(--accent);color:#0a0e14;border:0;font-size:16px;cursor:pointer;flex-shrink:0;}
+.day-play-all:disabled{background:var(--surface-3);color:var(--text-mute);cursor:not-allowed;}
+.day-chevron{color:var(--text-mute);font-size:12px;transition:transform .25s;margin-left:4px;}
+.day-card.open .day-chevron{transform:rotate(90deg);color:var(--accent);}
+.day-folders{max-height:0;overflow:hidden;transition:max-height .35s;}
+.day-card.open .day-folders{max-height:2000px;padding:4px 0 8px;}
+.day-folder-row{display:flex;align-items:center;gap:10px;padding:12px 20px;cursor:pointer;font-size:14px;}
+.day-folder-row:hover{background:var(--surface-2);}
+.day-folder-row.playing{background:linear-gradient(90deg,rgba(34,214,126,0.12),transparent);border-left:3px solid var(--accent);padding-left:17px;color:var(--accent);font-weight:600;}
+.day-empty{padding:14px 20px;color:var(--text-mute);font-size:13px;font-style:italic;}
+.admin-badge{display:inline-block;background:var(--purple);color:#fff;font-size:10px;font-weight:700;padding:2px 8px;border-radius:6px;margin-left:6px;}
+.sched-row{display:flex;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px;}
+.sched-x{background:transparent;border:0;color:var(--red);font-size:14px;cursor:pointer;padding:4px 8px;}
+.add-day-btn{background:var(--surface-3);border:1px solid var(--border);color:var(--text);padding:6px 12px;border-radius:8px;font-size:12px;cursor:pointer;margin:4px 8px 4px 0;}
+.add-day-btn.active{background:var(--accent);color:#0a0e14;border-color:var(--accent);}
+</style>
+
+<style>
+html, body { width: 100%; max-width: 100vw; overflow-x: hidden; }
+.container { width: 100% !important; max-width: 100% !important; margin: 0 auto; padding: 0 10px !important; }
+.days-view, .day-card { width: 100% !important; max-width: 100% !important; margin: 0 0 10px 0 !important; }
+@media (max-width: 800px) {
+  .topbar-inner { flex-wrap: nowrap; overflow-x: auto; }
+  .topbar-inner::-webkit-scrollbar { display: none; }
+  .topbar-inner { -ms-overflow-style: none; scrollbar-width: none; }
+}
+</style>
+
+<style>
+#phone-play-btn {
+  position: fixed; bottom: 180px; left: 50%; transform: translateX(-50%);
+  background: var(--accent); color: #000; font-size: 18px; font-weight: bold;
+  padding: 15px 30px; border-radius: 30px; border: none; box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+  display: none; z-index: 1000; cursor: pointer;
+}
+</style>
+</head><body>
+
+<div class="topbar">
+  <div class="topbar-inner">
+    <div class="mode-switch">
+      <button id="mode-hall" onclick="setMode('hall')" class="active">🔊 <span class="lbl">Hall</span></button>
+      <button id="mode-phone" onclick="setMode('phone')">📱 <span class="lbl">Phone</span></button>
+    </div>
+    <div class="mode-switch" style="margin-left:8px;">
+      <button id="view-days" onclick="switchView('days')" class="active">📅 Days</button>
+      <button id="view-folders" onclick="promptAdmin()">📁 Folders</button>
+    </div>
+    <div style="display:flex; gap:6px; align-items:center;">
+      <div class="battery" id="battery-badge"><span id="bat-icon">🔋</span><span id="bat-pct">--%</span></div>
+      <button class="icon-btn" id="queue-btn" onclick="openQueueModal()" title="Play Queue">📋</button>
+      <button class="icon-btn" id="ip-btn" onclick="openIPModal()" title="Speaker IP">⚙️</button>
+      <button class="icon-btn" id="langbtn" onclick="toggleLang()">ಕನ</button>
+    </div>
+  </div>
+</div>
+
+<div class="container">
+  <div class="search-wrap">
+    <span class="search-icon">🔍</span>
+    <input class="search-input" id="q" placeholder="Search all songs..." autocomplete="off">
+    <button class="search-clear" id="clr" onclick="clearSearch()">✕</button>
+  </div>
+  <div id="list"></div>
+  <div id="days-view" class="days-view" style="display:none;"></div>
+</div>
+
+<audio id="audio" preload="none"></audio>
+
+<!-- QUEUE MODAL -->
+<div class="ip-modal" id="queue-modal">
+  <div class="ip-box">
+    <div class="ip-title">📋 Play Queue</div>
+    <div class="ip-sub">Folders waiting to play</div>
+    <div id="queue-list" style="background:var(--surface-2); padding:16px; border-radius:10px; text-align:center; color:var(--text-mute); margin-bottom:16px;">Queue is empty.</div>
+    <div class="ip-actions">
+      <button class="ip-cancel" style="background:var(--red); color:#fff;" onclick="clearQueue()">Clear Queue</button>
+      <button class="ip-cancel" style="background:var(--surface-3);" onclick="document.getElementById('queue-modal').classList.remove('show')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- IP MODAL -->
+<div class="ip-modal" id="ip-modal">
+  <div class="ip-box">
+    <div class="ip-title">🔊 Speaker IP Address</div>
+    <div class="ip-sub">Find the IP in Google Home settings.</div>
+    <div class="ip-current" style="margin-bottom:10px; color:var(--accent); display:flex; justify-content:space-between; align-items:center;"><span>Current: <strong id="ip-current">...</strong></span><button onclick="refreshIP()" style="background:var(--surface-3); border:0; color:var(--text); padding:8px 12px; border-radius:8px; cursor:pointer; font-size:16px;">⟳</button></div>
+    <input class="search-input" id="ip-input" placeholder="192.168.1.9" style="margin-bottom:16px; text-align:center; font-family:monospace; font-size:16px;">
+    <div class="ip-actions">
+      <button class="ip-cancel" style="background:var(--surface-3);" onclick="document.getElementById('ip-modal').classList.remove('show')">Cancel</button>
+      <button class="ip-save" style="background:var(--accent); color:#000;" onclick="saveIP()">Save IP</button>
+    </div>
+  </div>
+</div>
+
+<div class="player">
+  <div class="now-playing">
+    <div class="np-art" id="np-art">🎵</div>
+    <div class="np-info">
+      <div class="np-title idle" id="np-title">Nothing playing</div>
+      <div class="np-folder" id="np-folder">Pick a folder to begin</div>
+    </div>
+  </div>
+  <div class="progress-bar-container" id="prog-container" style="display:none; margin-bottom:12px;">
+    <div class="progress-bar-fill" id="prog-fill" style="width:0%; transition: none;"></div>
+  </div>
+  <div class="progress-time" id="prog-time" style="display:none; margin-top:-8px; margin-bottom:12px; justify-content:space-between; font-size:10px; color:var(--text-dim);">
+    <span id="time-cur">0:00</span>
+    <span id="time-dur">0:00</span>
+  </div>
+
+  <div class="vol-row" role="group" aria-label="Volume">
+  <button class="vol-btn mute" data-vol="0"   onclick="toggleMute()" title="Mute" aria-label="Mute">🔇</button>
+  <button class="vol-btn" data-vol="20"  onclick="setVolPreset(20)"  aria-label="Volume 20">20</button>
+  <button class="vol-btn" data-vol="40"  onclick="setVolPreset(40)"  aria-label="Volume 40">40</button>
+  <button class="vol-btn" data-vol="50"  onclick="setVolPreset(50)"  aria-label="Volume 50">50</button>
+  <button class="vol-btn" data-vol="60"  onclick="setVolPreset(60)"  aria-label="Volume 60">60</button>
+  <button class="vol-btn" data-vol="80"  onclick="setVolPreset(80)"  aria-label="Volume 80">80</button>
+  <button class="vol-btn" data-vol="100" onclick="setVolPreset(100)" aria-label="Volume 100">100</button>
+</div>
+  <div class="controls">
+    <button class="ctrl" onclick="act('prev')">⏮</button>
+    <button class="ctrl main" onclick="togglePlayPause()" id="pp-btn">▶</button>
+    <button class="ctrl danger" onclick="act('stop')">⏹</button>
+    <button class="ctrl" onclick="act('next')">⏭</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ROOT = "🎵 (Root Songs)";
+const WORKER_URL = "https://rclone-proxy.render-left067.workers.dev";
+let LANG = localStorage.getItem('lang') || 'en';
+let LAST_PLAY_REQUEST = 0;
+let MODE = localStorage.getItem('mode') || 'hall';
+let CURRENT_FOLDER = null, CURRENT_INDEX = null;
+let savedVol = parseInt(localStorage.getItem('lastVol') || '60');
+let IS_DRAGGING_VOL = false;
+let dragTimeout;
+
+const T = {
+  en: { title:"Devotional Player", search:"Search all songs...", noFolders:"No folders found", loading:"Loading...", noSongs:"No songs here", searching:"Searching...", found:"Found", songs:"songs", folders:"folders", playing:"Playing" },
+  kn: { title:"ಭಕ್ತಿ ಸಂಗೀತ", search:"ಎಲ್ಲಾ ಹಾಡುಗಳನ್ನು ಹುಡುಕಿ...", noFolders:"ಫೋಲ್ಡರ್‌ಗಳು ಸಿಗಲಿಲ್ಲ", loading:"ಲೋಡ್ ಆಗುತ್ತಿದೆ...", noSongs:"ಇಲ್ಲಿ ಹಾಡುಗಳಿಲ್ಲ", searching:"ಹುಡುಕುತ್ತಿದೆ...", found:"ಸಿಕ್ಕಿವೆ", songs:"ಹಾಡುಗಳು", folders:"ಫೋಲ್ಡರ್‌ಗಳು", playing:"ಪ್ಲೇ ಆಗುತ್ತಿದೆ" }
+};
+const t = k => T[LANG][k] || k;
+
+// --- VOLUME ---
+let VOL_OPTIMISTIC = null;
+let VOL_OPTIMISTIC_TS = 0;
+const VOL_PRESETS = [0,20,40,50,60,80,100];
+let currentVol = parseInt(localStorage.getItem('lastVol') || '60');
+
+function setVolPreset(v){
+  currentVol = v;
+  VOL_OPTIMISTIC = v;
+  VOL_OPTIMISTIC_TS = Date.now();
+  localStorage.setItem('lastVol', v);
+  if(v > 0) localStorage.setItem('lastVolBeforeMute', v);
+  paintVolButtons(v, true);
+  if(MODE === 'phone'){
+    const a = $('#audio'); if(a) a.volume = v/100;
+    return;
+  }
+  fetch('/api/setvol', {method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'value='+v}).catch(()=>{});
+}
+
+function setVolumeUI(v){
+  const snapped = VOL_PRESETS.reduce((a,b)=> Math.abs(b-v) < Math.abs(a-v) ? b : a);
+  currentVol = v;
+  paintVolButtons(snapped);
+}
+
+function paintVolButtons(v, animateTap){
+  const btn = document.querySelector('.vol-btn[data-vol="'+v+'"]');
+  if(btn && animateTap){
+    btn.classList.add('tap');
+    setTimeout(()=>btn.classList.remove('tap'), 40);
+  }
+  document.querySelectorAll('.vol-btn[data-vol]').forEach(b => {
+    const bv = parseInt(b.dataset.vol);
+    b.classList.toggle('active', bv === v);
+    b.classList.toggle('filled', v > 0 && bv > 0 && bv <= v);
+  });
+}
+
+function toggleMute(){
+  if(currentVol > 0){
+    localStorage.setItem('lastVolBeforeMute', currentVol);
+    setVolPreset(0);
+  } else {
+    const prev = parseInt(localStorage.getItem('lastVolBeforeMute') || '60');
+    setVolPreset(prev);
+  }
+}
+
+// --- MODE ---
+function setMode(mode){
+  if(MODE === mode) return;
+  MODE = mode; localStorage.setItem('mode', mode);
+  document.getElementById('mode-hall').classList.toggle('active', mode === 'hall');
+  document.getElementById('mode-phone').classList.toggle('active', mode === 'phone');
+  document.getElementById('mode-phone').classList.toggle('phone', mode === 'phone');
+  if(mode === 'hall'){ $('#audio').pause(); toast('🔊 Hall Speaker'); } 
+  else { post('/api/stop'); toast('📱 This Phone'); }
+  refreshHighlight(true); 
+loadStatus();
+setTimeout(() => { get('/api/battery').then(b => { if(b && b.percentage !== undefined) { $('#bat-pct').textContent = b.percentage + '%'; } }); }, 1000);
+}
+
+// --- QUEUE MODAL ---
+async function openQueueModal(){
+  document.getElementById('queue-modal').classList.add('show');
+  const list = document.getElementById('queue-list');
+  list.innerHTML = 'Loading...';
+  try{
+    const j = await get('/api/queue-status');
+    if(j.queue && j.queue.length > 0){
+      list.innerHTML = j.queue.map((f, i) => `<div style="text-align:left; padding:8px 0; border-bottom:1px solid var(--border); color:var(--text);">${i+1}. ${esc(f)}</div>`).join('');
+    } else { list.innerHTML = 'Queue is empty.'; }
+  }catch(e){ list.innerHTML = 'Error loading queue.'; }
+}
+async function clearQueue(){
+  await post('/api/clear-queue');
+  openQueueModal();
+  toast('Queue cleared');
+}
+
+// --- IP MODAL ---
+async function openIPModal(){
+  document.getElementById('ip-modal').classList.add('show');
+  try{
+    const j = await get('/api/getip');
+    document.getElementById('ip-current').textContent = j.ip || 'unknown';
+    document.getElementById('ip-input').value = j.ip || '';
+  }catch(e){}
+}
+async function refreshIP(){
+  document.getElementById('ip-current').textContent = 'Scanning...';
+  try{
+    // Force the backend to run auto_detect_ip and return the new IP
+    const j = await get('/api/getip?refresh=1');
+    document.getElementById('ip-current').textContent = j.ip || 'Not Found';
+    document.getElementById('ip-input').value = j.ip || '';
+    toast('IP updated');
+  }catch(e){
+    toast('Failed to scan', true);
+  }
+}
+
+async function saveIP(){
+  const ip = document.getElementById('ip-input').value.trim();
+  const r = await post('/api/setip', 'ip=' + encodeURIComponent(ip));
+  if(r && r.ok){ toast('IP saved'); document.getElementById('ip-modal').classList.remove('show'); } 
+  else { toast('Failed', true); }
+}
+
+// --- HELPERS ---
+async function post(url, body){
+  try{ const r = await fetch(url, {method:'POST', headers:body?{'Content-Type':'application/x-www-form-urlencoded'}:{}, body}); return await r.json(); }catch(e){ return {}; }
+}
+async function get(url){
+  try{ const r = await fetch(url); return await r.json(); }catch(e){ return []; }
+}
+let toastTimer;
+function toast(msg, err){
+  const el = $('#toast'); el.textContent = msg; el.classList.toggle('err', !!err); el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+}
+
+// --- PLAYBACK LOGIC ---
+let localQueue = [], localIndex = 0, localFolder = '';
+async function fetchQueue(folder){
+  try {
+    const [names, urls] = await Promise.all([
+      get('/api/songs?folder='+encodeURIComponent(folder)),
+      get('/api/urls?folder='+encodeURIComponent(folder))
+    ]);
+    if(!Array.isArray(names) || !Array.isArray(urls)) return [];
+    return names.map((n, i) => {
+      let u = urls[i];
+      try{ const p = new URL(u); u = p.pathname + p.search; }catch(e){}
+      return {name: n, url: u + (u.includes('?') ? '&' : '?') + 'transcode=1'};
+    });
+  } catch(e) { return []; }
+}
+function playLocal(queue, index, folder){
+  localQueue = queue; localIndex = index; localFolder = folder;
+  const song = queue[index];
+  if(!song){ toast('Not found', true); return; }
+  
+  const a = $('#audio'); 
+  const vol = (typeof currentVol !== 'undefined' && !isNaN(currentVol)) ? currentVol : 60;
+  a.src = song.url; 
+  a.volume = vol / 100;
+  a.load();
+  
+  a.play().catch(e => console.log('Autoplay blocked', e));
+  
+  CURRENT_FOLDER = folder; CURRENT_INDEX = index;
+  updateNowPlaying(song.name, folder, true);
+  applyPlayingHighlight(folder, index);
+}
+function nextLocal(){ if(localIndex + 1 < localQueue.length) playLocal(localQueue, localIndex + 1, localFolder); else toast('End'); }
+function prevLocal(){ if(localIndex > 0) playLocal(localQueue, localIndex - 1, localFolder); else toast('Start'); }
+$('#audio').addEventListener('ended', () => {
+  if(MODE === 'phone' && localIndex + 1 < localQueue.length) nextLocal();
+  else updateNowPlaying(null, null, false);
+});
+
+// --- ACTIONS ---
+async function act(a){
+  if(MODE === 'phone'){
+    if(a === 'stop'){ $('#audio').pause(); $('#audio').src = ''; updateNowPlaying(null, null, false); return; }
+    if(a === 'next') return nextLocal();
+    if(a === 'prev') return prevLocal();
+  }
+  await post('/api/'+a);
+  toast(a);
+}
+async function togglePlayPause(){
+  if(MODE === 'phone'){
+    const a = $('#audio'); if(!a.src) return; a.paused ? a.play() : a.pause(); return;
+  }
+  const j = await get('/api/status');
+  if(j.playing === '1') { await post('/api/pause'); $('#pp-btn').textContent = '▶'; }
+  else {
+    await post('/api/resume');
+    setTimeout(() => { if(MODE !== 'phone') 
+loadStatus(); }, 400);
+  }
+}
+
+// --- UI UPDATES ---
+function updateNowPlaying(title, folder, playing){
+  const t1 = $('#np-title'), f1 = $('#np-folder'), art = $('#np-art');
+  if(!title){ t1.textContent = 'Nothing playing'; t1.classList.add('idle'); f1.textContent = 'Pick a folder'; art.textContent = '🎵'; $('#pp-btn').textContent = '▶'; return; }
+  t1.textContent = decodeURIComponent(title); t1.classList.remove('idle'); f1.textContent = folder || '';
+  art.textContent = playing ? '♫' : '🎵'; $('#pp-btn').textContent = playing ? '⏸' : '▶';
+}
+let LAST_SCROLL_TIME = 0;
+function applyPlayingHighlight(folder, index, force = false){
+  document.querySelectorAll('.song.playing').forEach(el => el.classList.remove('playing'));
+  document.querySelectorAll('.folder.playing').forEach(el => el.classList.remove('playing'));
+  if(folder == null) return;
+  const hd = document.querySelector('.folder-hd[data-folder="' + CSS.escape(folder) + '"]');
+  const card = hd && hd.closest('.folder');
+  if(card && !card.classList.contains('open')){
+    card.classList.add('open');
+    loadSongsInto(card, folder);
+  }
+  if(card) card.classList.add('playing');
+  // Convert index to string to avoid mismatches (e.g. 0 vs "0")
+  const idxStr = index != null ? String(index) : null;
+  const el = idxStr == null ? null : document.querySelector('.song[data-folder="' + CSS.escape(folder) + '"][data-idx="' + idxStr + '"]');
+  if(el) el.classList.add('playing');
+  
+  const now = Date.now();
+  if((force || now - LAST_SCROLL_TIME > 30000) && el){
+    LAST_SCROLL_TIME = now;
+    setTimeout(() => { try { el.scrollIntoView({behavior:'smooth', block:'center'}); } catch(e){} }, 150);
+  }
+}
+function refreshHighlight(force){ if(MODE === 'phone') applyPlayingHighlight(CURRENT_FOLDER, CURRENT_INDEX, force); else loadStatus(force); }
+
+async function loadStatus(forceScroll = false){
+  if(MODE === 'phone') return;
+  try{
+    const j = await get('/api/status');
+    if(j.playing === '1'){
+      updateNowPlaying(j.file, j.folder, true);
+      applyPlayingHighlight(j.folder, j.index, forceScroll);
+    } else if(j.paused === '1'){
+      $('#pp-btn').textContent = '\u25B6';
+      $('#np-art').textContent = '\uD83C\uDFB5';
+    } else if(j.playing === '0'){
+      const switching = (Date.now() - LAST_PLAY_REQUEST) < 12000;
+      if(!switching) updateNowPlaying(null, null, false);
+    }
+    if(j.volume) setVolumeUI(parseInt(j.volume));
+  }catch(e){}
+}
+
+// --- DATA LOADING ---
+async function loadFolders(){
+  const list = $('#list'); list.innerHTML = '<div class="skeleton">Loading...</div>';
+  const raw = await get('/api/folders');
+  if(!raw || !raw.length){ list.innerHTML = '<div class="empty">No folders found.</div>'; return; }
+  list.innerHTML = raw.map(f => folderCard(f)).join('');
+}
+function folderCard(f){
+  const isRoot = f === ROOT;
+  const fEnc = encodeURIComponent(f);
+  return `<div class="folder${isRoot?' is-root':''}">
+    <div class="folder-hd" data-folder="${esc(f)}" onclick="toggleFolder(this)">
+      <div class="folder-icon">${isRoot?'🎵':'📁'}</div>
+      <div class="folder-info"><div class="folder-name">${esc(f)}</div><div class="folder-meta">Tap to expand</div></div>
+      <div class="folder-chevron">▶</div>
+    </div>
+    <div class="folder-actions">
+      <button class="fa-btn fa-play" onclick="event.stopPropagation();playFolder('${fEnc}')">▶ Play</button>
+      <button class="fa-btn fa-shuf" onclick="event.stopPropagation();playRandom('${fEnc}')">🔀 Random</button>
+      <button class="fa-btn fa-queue" onclick="event.stopPropagation();queueFolder('${fEnc}')">＋ Queue</button>
+    </div>
+    <div class="songs" data-folder="${esc(f)}"></div>
+  </div>`;
+}
+async function loadSongsInto(card, folder){
+  const songs = card.querySelector('.songs');
+  if(!songs || songs.dataset.loaded) return;
+  songs.innerHTML = '<div class="skeleton">Loading...</div>';
+  const arr = await get('/api/songs?folder='+encodeURIComponent(folder));
+  if(!arr || !arr.length){ songs.innerHTML = '<div class="empty">No songs.</div>'; return; }
+  songs.innerHTML = arr.map((s,i)=>songRow(folder, i, s)).join('');
+  songs.dataset.loaded = '1';
+}
+async function toggleFolder(el){
+  const card = el.closest('.folder');
+  if(card.classList.contains('open')){ card.classList.remove('open'); return; }
+  card.classList.add('open');
+  await loadSongsInto(card, card.querySelector('.songs').dataset.folder);
+}
+function songRow(folder, idx, name){
+  const fEnc = encodeURIComponent(folder);
+  return `<div class="song" data-folder="${esc(folder)}" data-idx="${idx}" onclick="playOne('${fEnc}', ${idx})">
+    <div class="song-idx">${idx+1}</div>
+    <div class="song-name">${esc(name)}</div>
+    <button class="song-play song-next" onclick="event.stopPropagation();queueSong('${fEnc}', ${idx})" title="Play Next">+</button>
+    <button class="song-play" onclick="event.stopPropagation();playOne('${fEnc}', ${idx})">▶</button>
+  </div>`;
+}
+
+async function playOne(fEnc, idx){
+  toast('Playing...');
+  LAST_PLAY_REQUEST = Date.now();
+  const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
+  if(MODE === 'phone'){ const q = await fetchQueue(folder); playLocal(q, idx, folder); return; }
+  updateNowPlaying('Starting...', folder, true);
+  $('#pp-btn').textContent = '\u23F3';
+  await post('/api/play-one', 'folder='+fEnc+'&index='+idx);
+  [1500, 3000, 5000].forEach(ms => setTimeout(()=>loadStatus(true), ms));
+}
+async function playFolder(fEnc){
+  toast('Connecting to speaker...');
+  LAST_PLAY_REQUEST = Date.now();
+  const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
+  if(MODE === 'phone'){ const q = await fetchQueue(folder); playLocal(q, 0, folder); return; }
+  updateNowPlaying('Starting...', folder, true);
+  $('#pp-btn').textContent = '\u23F3';
+  await post('/api/play-folder', 'folder='+fEnc);
+  [1500, 3000, 5000].forEach(ms => setTimeout(()=>loadStatus(true), ms));
+}
+async function playRandom(fEnc){
+  toast('Random...');
+  LAST_PLAY_REQUEST = Date.now();
+  const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
+  if(MODE === 'phone'){
+    const q = await fetchQueue(folder);
+    if(!q.length){ toast('No songs', true); return; }
+    const start = Math.floor(Math.random() * q.length);
+    playLocal(q, start, folder);
+    return;
+  }
+  updateNowPlaying('Starting...', folder, true);
+  $('#pp-btn').textContent = '\u23F3';
+  await post('/api/random', 'folder='+fEnc);
+  [1500, 3000, 5000].forEach(ms => setTimeout(()=>loadStatus(true), ms));
+}
+async function queueFolder(fEnc){
+  toast('Adding to Queue...');
+  await post('/api/queue-folder', 'folder='+fEnc);
+}
+async function queueSong(fEnc, idx){
+  toast('Queuing song...');
+  const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
+  const r = await post('/api/queue-song', 'folder='+encodeURIComponent(folder)+'&index='+idx);
+  if(r && r.error) toast(r.error, true);
+  else toast('Song queued');
+}
+
+// --- INIT ---
+
+loadFolders();
+
+loadStatus();
+setTimeout(() => { get('/api/battery').then(b => { if(b && b.percentage !== undefined) { $('#bat-pct').textContent = b.percentage + '%'; } }); }, 1000);
+setInterval(() => { if(!document.hidden) 
+loadStatus();
+setTimeout(() => { get('/api/battery').then(b => { if(b && b.percentage !== undefined) { $('#bat-pct').textContent = b.percentage + '%'; } }); }, 1000); }, 1500);
+setInterval(() => {
+  if(document.hidden) return;
+  get('/api/queue-status').then(q => {
+    const btn = document.getElementById('queue-btn');
+    if(btn) btn.style.color = (q.queue && q.queue.length > 0) ? 'var(--purple)' : '';
+  }).catch(()=>{});
+  get('/api/battery').then(b => {
+    if(!b || b.percentage === undefined) return;
+    const pct = b.percentage;
+    const status = (b.status || '').toUpperCase();
+    const plugged = (b.plugged || '').toUpperCase();
+    const charging = status === 'CHARGING' || plugged.includes('PLUGGED');
+    
+    $('#bat-pct').textContent = pct + '%'; 
+    $('#bat-icon').textContent = charging ? '⚡' : (pct < 20 ? '🪫' : '🔋');
+    $('#battery-badge').classList.toggle('charging', charging);
+  }).catch(()=>{});
+}, 60000);
+
+// Safe initialization for volume buttons on load
+document.addEventListener('DOMContentLoaded', () => {
+  let v = parseInt(localStorage.getItem('lastVol') || '60');
+  v = VOL_PRESETS.reduce((a,b) => Math.abs(b-v) < Math.abs(a-v) ? b : a);
+  currentVol = v;
+  setTimeout(() => paintVolButtons(v), 100);
+});
+
+
+// ════════════ V2: DAYS MODE + ADMIN ════════════
+let ADMIN_TOKEN = sessionStorage.getItem('admin_token') || '';
+let CURRENT_VIEW = sessionStorage.getItem('view') || 'days';
+let SCHEDULE = { monday:[], tuesday:[], wednesday:[], thursday:[], friday:[], saturday:[], extra:{label:'Others',folders:[]} };
+let OPEN_DAYS = {};
+let PLAYING_DAY = null, PLAYING_DAY_FOLDER = null;
+
+const DAYS = [
+  {key:'monday',   label:'Monday',    icon:'🌙'},
+  {key:'tuesday',  label:'Tuesday',   icon:'🔥'},
+  {key:'wednesday',label:'Wednesday', icon:'🐘'},
+  {key:'thursday', label:'Thursday',  icon:'🕉️'},
+  {key:'friday',   label:'Friday',    icon:'🌸'},
+  {key:'saturday', label:'Saturday',  icon:'⭐'},
+  {key:'extra',    label:'Others',    icon:'📁'}
+];
+
+async function loadSchedule(){
+  try{ SCHEDULE = await get('/api/schedule'); }catch(e){}
+}
+
+function promptAdmin(){
+  if(ADMIN_TOKEN){ switchView('folders'); return; }
+  const pw = prompt('Admin password:');
+  if(!pw) return;
+  fetch('/api/admin/login', {method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'password='+encodeURIComponent(pw)})
+  .then(r=>r.json()).then(j=>{
+    if(j.ok){
+      ADMIN_TOKEN = j.token;
+      sessionStorage.setItem('admin_token', ADMIN_TOKEN);
+      switchView('folders');
+      toast('Admin unlocked');
+    } else toast('Wrong password', true);
+  }).catch(()=>toast('Login failed', true));
+}
+
+function switchView(v){
+  if(v === 'folders' && !ADMIN_TOKEN){ promptAdmin(); return; }
+  CURRENT_VIEW = v;
+  sessionStorage.setItem('view', v);
+  document.getElementById('view-days').classList.toggle('active', v==='days');
+  document.getElementById('view-folders').classList.toggle('active', v==='folders');
+  document.getElementById('days-view').style.display = v==='days' ? '' : 'none';
+  document.getElementById('list').style.display = v==='folders' ? '' : 'none';
+  document.querySelector('.search-wrap').style.display = v==='folders' ? '' : 'none';
+  if(v==='days') renderDays();
+  else renderFoldersView();
+}
+
+function adminHeaders(){
+  const h = {'Content-Type':'application/x-www-form-urlencoded'};
+  if(ADMIN_TOKEN) h['X-Admin-Token'] = ADMIN_TOKEN;
+  return h;
+}
+
+async function dayPlayFolder(day, folder){
+  toast('Playing '+folder+'...');
+  LAST_PLAY_REQUEST = Date.now();
+  
+  if(MODE === 'phone'){
+    const q = await fetchQueue(folder);
+    if(!q || !q.length){ toast('No songs', true); return; }
+    playLocal(q, Math.floor(Math.random()*q.length), folder);
+    return;
+  }
+  
+  updateNowPlaying('Connecting...', folder, true);
+  document.getElementById('pp-btn').textContent = '\u23F3';
+  
+  try {
+    const res = await fetch('/api/random', {method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:'folder='+encodeURIComponent(folder)});
+    const data = await res.json();
+    if(data.error) { toast(data.error, true); return; }
+    
+    PLAYING_DAY = day; 
+    PLAYING_DAY_FOLDER = folder;
+    setTimeout(()=>{ loadStatus(); renderDays(); }, 1500);
+  } catch(e) {
+    toast('Network Error', true);
+  }
+}
+
+async function dayPlayAll(dayKey){
+  toast('Starting '+dayKey+'...');
+  LAST_PLAY_REQUEST = Date.now();
+  const folders = dayKey==='extra' ? (SCHEDULE.extra?.folders||[]) : (SCHEDULE[dayKey]||[]);
+  if(!folders || !folders.length){ toast('No folders assigned', true); return; }
+  
+  if(MODE === 'phone'){
+    let all = [];
+    for(const f of folders){
+      const q = await fetchQueue(f);
+      all = all.concat(q);
+    }
+    if(!all.length){ toast('No songs', true); return; }
+    all.sort(()=>Math.random()-0.5);
+    playLocal(all, 0, folders[0]);
+    return;
+  }
+  
+  updateNowPlaying('Connecting...', dayKey, true);
+  document.getElementById('pp-btn').textContent = '\u23F3';
+  
+  try {
+    const res = await fetch('/api/day-play-all', {method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:'day='+dayKey});
+    const data = await res.json();
+    if(data.error) { toast(data.error, true); return; }
+    
+    PLAYING_DAY = dayKey;
+    setTimeout(()=>{ loadStatus(); renderDays(); }, 1500);
+  } catch(e) {
+    toast('Network Error', true);
+  }
+}
+
+function renderDays(){
+  const v = document.getElementById('days-view');
+  if(!v) return;
+  let html = '';
+  DAYS.forEach(d => {
+    const folders = d.key==='extra' ? (SCHEDULE.extra?.folders||[]) : (SCHEDULE[d.key]||[]);
+    const label = d.key==='extra' ? (SCHEDULE.extra?.label||'Others') : d.label;
+    const open = OPEN_DAYS[d.key];
+    const isPlaying = PLAYING_DAY === d.key;
+    const count = folders.length;
+    html += `<div class="day-card ${open?'open':''} ${isPlaying?'playing':''}" data-day="${d.key}">
+      <div class="day-hd" onclick="toggleDay('${d.key}')">
+        <div class="day-icon">${d.icon}</div>
+        <div class="day-info">
+          <div class="day-name">${esc(label)}${ADMIN_TOKEN?'<span class="admin-badge">ADMIN</span>':''}</div>
+          <div class="day-meta">${count ? count+' folder'+(count>1?'s':'') : 'Not set'}</div>
+        </div>
+        <button class="day-play-all" ${count===0?'disabled':''} onclick="event.stopPropagation();dayPlayAll('${d.key}')" title="Play all shuffled">▶</button>
+        <div class="day-chevron">▶</div>
+      </div>
+      <div class="day-folders">`;
+    if(!folders.length){
+      html += `<div class="day-empty">No folders assigned yet${ADMIN_TOKEN?' — assign in Folders mode':''}</div>`;
+    } else {
+      folders.forEach(f => {
+        const playing = isPlaying && PLAYING_DAY_FOLDER === f;
+        html += `<div class="day-folder-row ${playing?'playing':''}" onclick="dayPlayFolder('${d.key}','${esc(f).replace(/'/g,"&#39;")}')">
+          📁 ${esc(f)}
+        </div>`;
+      });
+    }
+    html += `</div></div>`;
+  });
+  v.innerHTML = html;
+}
+
+function toggleDay(k){
+  OPEN_DAYS[k] = !OPEN_DAYS[k];
+  renderDays();
+}
+
+async function renderFoldersView(){
+  const list = document.getElementById('list');
+  let adminPanel = '';
+  if(ADMIN_TOKEN){
+    adminPanel = `<div class="folder" style="border-color:var(--purple);">
+      <div class="folder-hd" style="cursor:default;">
+        <div class="folder-icon">📅</div>
+        <div class="folder-info"><div class="folder-name">Schedule Editor <span class="admin-badge">ADMIN</span></div>
+          <div class="folder-meta">Tap a folder below, then "Add to Day"</div></div>
+        <button onclick="lockAdmin()" style="background:var(--red);color:#fff;border:0;padding:8px 14px;border-radius:8px;font-weight:600;cursor:pointer;">🔒 Lock</button>
+      </div>
+      <div style="padding:8px 16px 16px;">`;
+    DAYS.forEach(d => {
+      const folders = d.key==='extra' ? (SCHEDULE.extra?.folders||[]) : (SCHEDULE[d.key]||[]);
+      const label = d.key==='extra' ? (SCHEDULE.extra?.label||'Others') : d.label;
+      adminPanel += `<div style="margin-bottom:12px;"><strong style="color:var(--accent);">${label}</strong>`;
+      if(d.key==='extra'){
+        adminPanel += ` <button class="add-day-btn" onclick="renameExtra()">✏️ Rename</button>`;
+      }
+      folders.forEach(f => {
+        adminPanel += `<div class="sched-row"><span style="flex:1;">📁 ${esc(f)}</span>
+          <button class="sched-x" onclick="removeFromDay('${d.key}','${esc(f).replace(/'/g,"&#39;")}')">✕</button></div>`;
+      });
+      if(!folders.length) adminPanel += `<div style="color:var(--text-mute);font-size:12px;padding:4px 0;">(empty)</div>`;
+      adminPanel += `</div>`;
+    });
+    adminPanel += `</div></div>`;
+  }
+  list.innerHTML = adminPanel + '<div class="skeleton">Loading folders...</div>';
+  const raw = await get('/api/folders');
+  if(!raw || !raw.length){ list.innerHTML = adminPanel + '<div class="empty">No folders.</div>'; return; }
+  list.innerHTML = adminPanel + raw.map(f => folderCard(f) + (ADMIN_TOKEN ? adminAddRow(f) : '')).join('');
+}
+
+function adminAddRow(f){
+  const fEsc = esc(f).replace(/'/g,"&#39;");
+  return `<div style="padding:0 16px 12px;display:flex;flex-wrap:wrap;gap:4px;">
+    ${DAYS.map(d=>`<button class="add-day-btn" onclick="addToDay('${d.key}','${fEsc}')">＋ ${d.key==='extra'?(SCHEDULE.extra?.label||'Others'):d.label}</button>`).join('')}
+  </div>`;
+}
+
+async function addToDay(day, folder){
+  const r = await fetch('/api/schedule/add', {method:'POST', headers:adminHeaders(),
+    body:'day='+day+'&folder='+encodeURIComponent(folder)});
+  const j = await r.json();
+  if(j.ok){ await loadSchedule(); toast('Added to '+day); renderFoldersView(); }
+  else toast(j.error||'Failed', true);
+}
+async function removeFromDay(day, folder){
+  const r = await fetch('/api/schedule/remove', {method:'POST', headers:adminHeaders(),
+    body:'day='+day+'&folder='+encodeURIComponent(folder)});
+  const j = await r.json();
+  if(j.ok){ await loadSchedule(); toast('Removed'); renderFoldersView(); }
+  else toast(j.error||'Failed', true);
+}
+async function renameExtra(){
+  const cur = SCHEDULE.extra?.label || 'Others';
+  const nw = prompt('New label for 7th card:', cur);
+  if(!nw || nw === cur) return;
+  const r = await fetch('/api/schedule/label', {method:'POST', headers:adminHeaders(),
+    body:'label='+encodeURIComponent(nw)});
+  const j = await r.json();
+  if(j.ok){ await loadSchedule(); toast('Renamed'); renderFoldersView(); }
+  else toast('Failed', true);
+}
+function lockAdmin(){
+  fetch('/api/admin/logout', {method:'POST', headers:adminHeaders()}).catch(()=>{});
+  ADMIN_TOKEN = '';
+  sessionStorage.removeItem('admin_token');
+  switchView('days');
+  toast('Locked');
+}
+
+// Override loadStatus to also track playing day for highlight
+const _origLoadStatus = loadStatus;
+loadStatus = async function(force){
+  if(CURRENT_VIEW === 'days'){
+    try{
+      const j = await get('/api/status');
+      if(j.playing === '1'){
+        updateNowPlaying(j.file, j.folder, true);
+        let foundDay = null;
+        DAYS.forEach(d => {
+          const fs = d.key==='extra' ? (SCHEDULE.extra?.folders||[]) : (SCHEDULE[d.key]||[]);
+          if(fs.includes(j.folder)) foundDay = d.key;
+        });
+        PLAYING_DAY = foundDay;
+        PLAYING_DAY_FOLDER = j.folder;
+        renderDays();
+      } else if(j.playing === '0' && (Date.now()-LAST_PLAY_REQUEST) > 12000){
+        updateNowPlaying(null, null, false);
+        PLAYING_DAY = null; PLAYING_DAY_FOLDER = null;
+        renderDays();
+      }
+    }catch(e){}
+    return;
+  }
+  return _origLoadStatus(force);
+};
+
+// Init
+(async function initV2(){
+  await loadSchedule();
+  switchView(CURRENT_VIEW);
+  if(CURRENT_VIEW === 'folders' && !ADMIN_TOKEN) switchView('days');
+})();
+</script>
+<script>
+// Unlock audio context for Phone Mode
+document.addEventListener('click', function unlock() {
+  const a = document.getElementById('audio');
+  if(a) {
+    a.play().then(()=>{ a.pause(); }).catch(()=>{});
+  }
+  document.removeEventListener('click', unlock);
+}, { once: true });
+</script>
+<button id="phone-play-btn" onclick="document.getElementById('audio').play(); this.style.display='none';">▶ Play on Phone</button>
+</body></html>

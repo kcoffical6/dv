@@ -1,0 +1,376 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+import subprocess, json, urllib.request, urllib.parse
+import sys, os, time, http.client, signal, threading
+
+PLAY = "/data/data/com.termux/files/home/play.sh"
+PORT = 47820
+HTML_PATH = os.path.expanduser("~/player.html")
+ADMIN_PASS = "changeme"  # <-- CHANGE THIS
+SCHEDULE_PATH = os.path.expanduser("~/.player/schedule.json")
+ADMIN_TOKENS = set()  # in-memory valid session tokens
+
+def _read_schedule():
+    try:
+        with open(SCHEDULE_PATH, encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return {"monday":[],"tuesday":[],"wednesday":[],"thursday":[],
+                "friday":[],"saturday":[],"extra":{"label":"Others","folders":[]}}
+
+def _write_schedule(d):
+    os.makedirs(os.path.dirname(SCHEDULE_PATH), exist_ok=True)
+    with open(SCHEDULE_PATH, 'w', encoding='utf-8') as f:
+        json.dump(d, f, ensure_ascii=False, indent=2)
+
+def _is_admin(handler):
+    tok = handler.headers.get('X-Admin-Token') or ''
+    return tok and tok in ADMIN_TOKENS
+
+WORKER_URL = "https://rclone-proxy.render-left067.workers.dev"
+ENV = {**os.environ, "PATH": "/data/data/com.termux/files/usr/bin:" + os.path.expanduser("~/go/bin") + ":" + os.environ.get("PATH","")}
+
+def log(msg): print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+def run_sync(args, timeout=15):
+    try:
+        r = subprocess.run(["bash", PLAY] + args, capture_output=True, text=True, timeout=timeout, env=ENV, cwd=os.path.expanduser("~"))
+        return r.returncode == 0, r.stdout, r.stderr
+    except Exception as e: return False, "", str(e)
+
+def run_out(args, timeout=15): return run_sync(args, timeout)[1]
+
+def _spawn(args):
+    log(f"Spawning: play.sh {' '.join(args)}")
+    # Fire-and-forget kill; don't block the HTTP request on it.
+    subprocess.run(["bash", PLAY, "kill-loop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    subprocess.run(["bash", PLAY, "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    time.sleep(1)   # Wait for the speaker to actually stop
+    try: logf = open(os.path.expanduser("~/.player/loop.log"), "ab")
+    except: logf = subprocess.DEVNULL
+    proc = subprocess.Popen(["bash", PLAY] + args, start_new_session=True, stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=ENV, cwd=os.path.expanduser("~"))
+    with open(os.path.expanduser("~/.player/loop_pid"), "w") as f: f.write(str(proc.pid))
+    log(f"Started PID {proc.pid}")
+
+_rclone_port = {"port": None, "ts": 0}
+def find_rclone_port():
+    now = time.time()
+    if _rclone_port["port"] and (now - _rclone_port["ts"]) < 60: return _rclone_port["port"]
+    try:
+        out = subprocess.run(["ss", "-tlnp"], capture_output=True, text=True, timeout=5).stdout
+        for line in out.splitlines():
+            if "rclone" in line:
+                for p in line.split():
+                    if ":" in p and p.split(":")[-1].isdigit():
+                        port = int(p.split(":")[-1])
+                        if port > 1024:
+                            _rclone_port["port"] = port; _rclone_port["ts"] = now; return port
+    except: pass
+    return _rclone_port["port"] or 58080
+
+import queue
+
+control_queue = queue.Queue()
+
+def control_worker():
+    while True:
+        args = control_queue.get()
+        try:
+            ok, out, err = run_sync(args, timeout=15)
+            if not ok:
+                log(f"Control failed: {args[0]}: {err or out}")
+        finally:
+            control_queue.task_done()
+
+threading.Thread(target=control_worker, daemon=True).start()
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    
+    def _json(self, obj, code=200):
+        try:
+            data = json.dumps(obj, ensure_ascii=False).encode('utf-8')
+            self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+        except: pass
+
+    def _html(self, text, code=200):
+        try:
+            data = text.encode('utf-8')
+            self.send_response(code); self.send_header('Content-Type','text/html; charset=utf-8')
+            self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
+            self.send_header('Pragma', 'no-cache')
+            self.send_header('Expires', '0')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+        except: pass
+
+    def proxy_rclone(self):
+        port = find_rclone_port()
+        if not port: return self.send_error(502, "rclone port not found")
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+            headers = {h: self.headers[h] for h in ('Range','User-Agent','Accept') if h in self.headers}
+            rpath = self.path[2:] if self.path.startswith("/4/") else self.path
+            conn.request(self.command, rpath, headers=headers)
+            resp = conn.getresponse()
+            self.send_response(resp.status)
+            for k, v in resp.getheaders():
+                if k.lower() not in ('transfer-encoding','connection','keep-alive'): self.send_header(k, v)
+            self.end_headers()
+            while True:
+                chunk = resp.read(65536)
+                if not chunk: break
+                try: self.wfile.write(chunk)
+                except: break
+            conn.close()
+        except Exception as e: self.send_error(502, str(e))
+
+    def do_POST(self):
+        try:
+            p = urlparse(self.path).path
+            form = parse_qs(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode())
+            
+            if p == '/api/setip':
+                ip = form.get('ip',[''])[0].strip()
+                import ipaddress
+                try:
+                    parsed_ip = ipaddress.ip_address(ip)
+                    if parsed_ip.version != 4 or not str(parsed_ip).startswith("192.168.1."):
+                        return self._json({'ok': False, 'msg': 'IP must be an IPv4 address on 192.168.1.x'}, 400)
+                    ip = str(parsed_ip)
+                    os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
+                    with open(os.path.expanduser("~/.player/device_ip"), "w") as f: f.write(ip + "\n")
+                    play_path = os.path.expanduser("~/play.sh")
+                    with open(play_path, "r") as f: script = f.read()
+                    import re
+                    script = re.sub(r'^DEVICE_IP=.*$', f'DEVICE_IP="{ip}"', script, flags=re.MULTILINE)
+                    with open(play_path, "w") as f: f.write(script)
+                    return self._json({'ok': True, 'msg': 'IP saved'})
+                except Exception as e:
+                    return self._json({'ok': False, 'msg': str(e)}, 500)
+            if p == '/api/queue-folder': 
+                folder = form.get('folder',[''])[0]
+                if not folder:
+                    return self._json({'error': 'folder required'}, 400)
+                qfile = os.path.expanduser("~/.player/queue.txt")
+                with open(qfile, "a") as f: f.write(folder + "\n")
+                return self._json({'msg':'Queued'})
+
+            if p == '/api/queue-song':
+                folder = form.get('folder',[''])[0]
+                idx = form.get('index',['0'])[0]
+                if not folder or not idx.isdigit():
+                    return self._json({'error': 'folder and index required'}, 400)
+                qsfile = os.path.expanduser("~/.player/queue_songs.txt")
+                with open(qsfile, "a") as f: f.write(f"{folder}\t{idx}\n")
+                return self._json({'msg':'Song queued'})
+
+            if p == '/api/admin/login':
+                pw = form.get('password',[''])[0]
+                if pw == ADMIN_PASS:
+                    import secrets
+                    tok = secrets.token_hex(16)
+                    ADMIN_TOKENS.add(tok)
+                    return self._json({'ok': True, 'token': tok})
+                return self._json({'ok': False, 'error': 'wrong password'}, 401)
+
+            if p == '/api/admin/logout':
+                tok = self.headers.get('X-Admin-Token') or ''
+                ADMIN_TOKENS.discard(tok)
+                return self._json({'ok': True})
+
+            if p == '/api/schedule/add':
+                if not _is_admin(self): return self._json({'error':'unauthorized'}, 401)
+                day = form.get('day',[''])[0]
+                folder = form.get('folder',[''])[0]
+                if not day or not folder:
+                    return self._json({'error':'day and folder required'}, 400)
+                sched = _read_schedule()
+                if day == 'extra':
+                    e = sched.setdefault('extra', {"label":"Others","folders":[]})
+                    if folder not in e['folders']: e['folders'].append(folder)
+                else:
+                    if day not in sched: sched[day] = []
+                    if folder not in sched[day]: sched[day].append(folder)
+                _write_schedule(sched)
+                return self._json({'ok': True})
+
+            if p == '/api/schedule/remove':
+                if not _is_admin(self): return self._json({'error':'unauthorized'}, 401)
+                day = form.get('day',[''])[0]
+                folder = form.get('folder',[''])[0]
+                sched = _read_schedule()
+                if day == 'extra':
+                    e = sched.get('extra', {})
+                    if folder in e.get('folders', []): e['folders'].remove(folder)
+                else:
+                    if folder in sched.get(day, []): sched[day].remove(folder)
+                _write_schedule(sched)
+                return self._json({'ok': True})
+
+            if p == '/api/schedule/label':
+                if not _is_admin(self): return self._json({'error':'unauthorized'}, 401)
+                label = form.get('label',[''])[0].strip() or 'Others'
+                sched = _read_schedule()
+                sched.setdefault('extra', {"label":"Others","folders":[]})['label'] = label
+                _write_schedule(sched)
+                return self._json({'ok': True})
+
+            if p == '/api/day-play-all':
+                day = form.get('day',[''])[0]
+                sched = _read_schedule()
+                if day == 'extra':
+                    folders = sched.get('extra', {}).get('folders', [])
+                else:
+                    folders = sched.get(day, [])
+                if not folders:
+                    return self._json({'error':'no folders for this day'}, 400)
+                
+                import random as _r
+                all_urls = []
+                for fld in folders:
+                    urls = run_out(['urls', fld], timeout=20).strip().split('\n')
+                    for u in urls:
+                        if u.strip(): all_urls.append((fld, u.strip()))
+                if not all_urls:
+                    return self._json({'error':'no songs found'}, 400)
+                _r.shuffle(all_urls)
+                
+                dayq = os.path.expanduser("~/.player/day_queue.txt")
+                with open(dayq, 'w', encoding='utf-8') as f:
+                    for fld, u in all_urls:
+                        f.write(f"{fld}\t{u}\n")
+                _spawn(['_run_day_queue'])
+                return self._json({'msg': 'Playing all folders shuffled', 'count': len(all_urls)})
+
+            if p == '/api/clear-queue':
+                qfile = os.path.expanduser("~/.player/queue.txt")
+                if os.path.exists(qfile): os.remove(qfile)
+                return self._json({'msg':'Cleared'})
+
+            if p == '/api/random':
+                folder = form.get('folder', [''])[0]
+                if not folder:
+                    return self._json({'error': 'folder required'}, 400)
+                # Mirror play-folder: clear the queue so stale entries don't replay after shuffle ends
+                qfile = os.path.expanduser("~/.player/queue.txt")
+                with open(qfile, "w") as f: f.write(folder + "\n")
+                _spawn(['_run', folder, 'random'])
+                return self._json({'msg': 'Shuffled playback started'})
+
+            if p == '/api/play-one': 
+                folder = form.get('folder',[''])[0]
+                if not folder:
+                    return self._json({'error': 'folder required'}, 400)
+                idx = form.get('index',['0'])[0]
+                _spawn(['_run', folder, idx])
+                return self._json({'msg':'Playing'})
+                
+            if p == '/api/play-folder': 
+                folder = form.get('folder',[''])[0]
+                if not folder:
+                    return self._json({'error': 'folder required'}, 400)
+                qfile = os.path.expanduser("~/.player/queue.txt")
+                with open(qfile, "w") as f: f.write(folder + "\n")
+                _spawn(['_run', folder, '0'])
+                return self._json({'msg':'Started'})
+                
+            if p in ('/api/setvol','/api/next','/api/prev','/api/pause','/api/resume','/api/stop'):
+                cmd = p.split('/')[-1]
+                args = [cmd, form.get('value',['60'])[0]] if cmd == 'setvol' else [cmd]
+                control_queue.put(args)
+                return self._json({'msg':cmd, 'queued':True})
+                
+            self._json({'error':'unknown'}, 404)
+        except Exception as e: log(f"Error: {e}")
+
+    def do_GET(self):
+        try:
+            u = urlparse(self.path); p = u.path; q = parse_qs(u.query)
+            
+            if p.startswith('/4/songs') or p.startswith('/songs'): return self.proxy_rclone()
+            
+            if p == '/': return self._html(open(HTML_PATH).read().replace("__WORKER_URL__", WORKER_URL))
+            
+            if p == '/api/duration':
+                folder = q.get('folder',[''])[0]
+                idx = q.get('index',['0'])[0]
+                
+                # Get the URL for this specific song
+                urls = run_out(['urls', folder]).strip().split('\n')
+                if idx.isdigit() and int(idx) < len(urls):
+                    url = urls[int(idx)]
+                    dur = run_out(['duration', url]).strip()
+                    return self._json({'duration': float(dur or 0)})
+                return self._json({'duration': 0})
+
+            if p == '/api/queue-status':
+                qfile = os.path.expanduser("~/.player/queue.txt")
+                queue = []
+                if os.path.exists(qfile):
+                    with open(qfile) as f:
+                        queue = [line.strip() for line in f if line.strip()]
+                return self._json({'queue': queue})
+
+            if p == '/api/schedule':
+                return self._json(_read_schedule())
+
+            if p == '/api/battery':
+                out = run_out(['battery'], timeout=5)
+                try: d = json.loads(out.strip() or '{}')
+                except: d = {}
+                return self._json(d)
+                
+            if p == '/api/getip':
+                # If refresh=1 is passed, force play.sh to run the auto-detect script
+                if q.get('refresh'):
+                    run_out(['getip'], timeout=10) 
+                
+                # Read the freshly saved IP from the file
+                ip_file = os.path.expanduser("~/.player/device_ip")
+                if os.path.exists(ip_file):
+                    with open(ip_file, 'r') as f:
+                        ip = f.read().strip()
+                    return self._json({'ip': ip})
+                return self._json({'ip': 'Not Found'})
+            if p == '/api/setip':
+                ip = q.get('ip',[''])[0].strip()
+                import ipaddress
+                try:
+                    parsed_ip = ipaddress.ip_address(ip)
+                    if parsed_ip.version != 4 or not str(parsed_ip).startswith("192.168.1."):
+                        return self._json({'ok': False, 'msg': 'IP must be an IPv4 address on 192.168.1.x'}, 400)
+                except ValueError:
+                    return self._json({'ok': False, 'msg': 'Invalid IPv4 address'}, 400)
+                ok, out, err = run_sync(['setip', str(parsed_ip)], timeout=5)
+                return self._json({'ok': ok, 'msg': out.strip() if ok else err.strip()}, 200 if ok else 400)
+            if p == '/api/folders': return self._json([x for x in run_out(['folders'], 20).strip().split('\n') if x])
+            if p == '/api/songs': return self._json([x for x in run_out(['songs', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
+            if p == '/api/urls': return self._json([x for x in run_out(['urls', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
+            if p == '/api/status':
+                d = {}; out = run_out(['status'])
+                for line in out.strip().split('\n'):
+                    if ':' in line: k,v = line.split(':',1); d[k.strip()] = v.strip()
+                
+                # Read exact index directly from state file for perfect highlighting
+                idx_file = os.path.expanduser("~/.player/current_index")
+                if os.path.exists(idx_file):
+                    try:
+                        with open(idx_file, 'r') as f:
+                            d['index'] = f.read().strip()
+                    except Exception:
+                        pass
+                return self._json(d)
+            self.send_error(404)
+        except: pass
+
+def _shutdown(s, f):
+    print("\n🛑 Shutting down..."); run_sync(['kill-loop'], 3); sys.exit(0)
+
+if __name__ == '__main__':
+    signal.signal(signal.SIGINT, _shutdown); signal.signal(signal.SIGTERM, _shutdown)
+    print(f"🕉️ Server running on port {PORT}")
+    try: ThreadingHTTPServer(('0.0.0.0', PORT), H).serve_forever()
+    except KeyboardInterrupt: _shutdown(None, None)
+
