@@ -290,11 +290,12 @@ consume_control() {
     return "$result"
 }
 kill_loop() {
-    [ -f "$LOOP_PID_FILE" ] || return
-    local pid
-    pid=$(cat "$LOOP_PID_FILE" 2>/dev/null)
-    kill "$pid" 2>/dev/null
-    pkill -P "$pid" 2>/dev/null
+    local pid=""
+    if [ -f "$LOOP_PID_FILE" ]; then
+        pid=$(cat "$LOOP_PID_FILE" 2>/dev/null)
+        [ -n "$pid" ] && kill "$pid" 2>/dev/null
+        [ -n "$pid" ] && pkill -P "$pid" 2>/dev/null
+    fi
     rm -f "$LOOP_PID_FILE" "$SIG_NEXT" "$SIG_PREV" "$SIG_STOP" "$PAUSED_FILE"
 }
 
@@ -308,13 +309,23 @@ run_loop() {
     local tsv="$CACHE_DIR/songs_$(key_of "$folder").tsv"
     [ -s "$tsv" ] || { set_playing 0; return 0; }
     mapfile -t lines < "$tsv"
+    local -a display_indices=()
+    local total=\${#lines[@]}
 
-    # Shuffle exactly once, then navigate through the shuffled order.
+    # Shuffle exactly once, retaining original indexes for correct UI highlighting.
     if [ "$start" = "random" ]; then
-        mapfile -t lines < <(printf '%s\n' "${lines[@]}" | shuf)
+        local -a original_lines=() order=()
+        original_lines=("\${lines[@]}")
+        mapfile -t order < <(shuf -i 0-$((total-1)))
+        lines=()
+        for original_index in "\${order[@]}"; do
+            lines+=("\${original_lines[$original_index]}")
+            display_indices+=("$original_index")
+        done
         start=0
+    else
+        for ((n=0; n<total; n++)); do display_indices+=("$n"); done
     fi
-    local total=${#lines[@]}
     [ "$total" -eq 0 ] && { set_playing 0; return 0; }
     [[ "$start" =~ ^[0-9]+$ ]] || start=0
     [ "$start" -lt "$total" ] || { set_playing 0; return 0; }
@@ -347,7 +358,7 @@ run_loop() {
         fi
 
         printf '%s\n' "$folder" > "$FOLDER_FILE"
-        printf '%s\n' "$i" > "$INDEX_FILE"
+        printf '%s\n' "${display_indices[$i]}" > "$INDEX_FILE"
         printf '%s\n' "$name" > "$FILE_FILE"
         set_playing 1
         rm -f "$PAUSED_FILE"
@@ -362,7 +373,7 @@ run_loop() {
             fi
         fi
 
-        local seen_active=0 misses=0 startup_checks=0 status
+        local seen_active=0 misses=0 startup_checks=0 load_retries=0 status
         while true; do
             if [ -f "$SIG_STOP" ]; then
                 rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
@@ -383,9 +394,11 @@ run_loop() {
             else
                 startup_checks=$((startup_checks+1))
                 if [ "$startup_checks" -ge 15 ]; then
-                    if cast_play "$url"; then startup_checks=0
+                    load_retries=$((load_retries+1))
+                    if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                        startup_checks=0
                     else
-                        echo "[$(date '+%H:%M:%S')] Track never became active: $name" >> "$STATE_DIR/loop.log"
+                        echo "[$(date '+%H:%M:%S')] Track never became active after retries: $name" >> "$STATE_DIR/loop.log"
                         i=$((i+1)); break
                     fi
                 fi
