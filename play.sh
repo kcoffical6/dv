@@ -14,7 +14,13 @@ ROOT_LABEL="🎵 (Root Songs)"
 
 STATE_DIR="$HOME/.player"
 CACHE_DIR="$STATE_DIR/cache"
-mkdir -p "$CACHE_DIR"
+ mkdir -p "$CACHE_DIR"
+
+# Persistent live diagnostics: view them in Termux with tail -f ~/.player/loop.log
+player_log() {
+    printf '[%s] %s\\n' "$(date '+%H:%M:%S')" "$*" >> "$STATE_DIR/loop.log"
+}
+
 [ -s "$STATE_DIR/device_ip" ] && DEVICE_IP="$(cat "$STATE_DIR/device_ip")"
 
 FOLDER_FILE="$STATE_DIR/current_folder"
@@ -113,7 +119,9 @@ cast_retry() {
     [ "$1" = "status" ] && limit=4
 
     if [ -z "$DEVICE_IP" ]; then
-        discover_cast_ip || return 1
+        player_log "CAST: no saved Google Home IP; discovering device"
+        discover_cast_ip || { player_log "CAST ERROR: Google Home discovery failed"; return 1; }
+        player_log "CAST: Google Home found at $DEVICE_IP"
     fi
 
     if command -v timeout >/dev/null 2>&1; then
@@ -122,6 +130,11 @@ cast_retry() {
         "$GC" -a "$DEVICE_IP" "$@"
     fi
     rc=$?
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        player_log "CAST TIMEOUT: command='$*' after ${limit}s (IP $DEVICE_IP)"
+    elif [ "$rc" -ne 0 ]; then
+        player_log "CAST ERROR: command='$*' exit=$rc (IP $DEVICE_IP)"
+    fi
 
     # A timed-out status query is not a stale-IP signal. Do not spend another
     # timeout window rediscovering/retrying; let the loop process controls.
@@ -372,7 +385,7 @@ kill_loop() {
 run_loop() {
     local folder="$1" start="$2" single="${3:-0}"
     ensure_cache "$folder" || {
-        echo "[$(date '+%H:%M:%S')] Could not refresh song list for: $folder" >> "$STATE_DIR/loop.log"
+        player_log "ERROR: Could not refresh song list for folder: $folder"
         set_playing 0
         return 1
     }
@@ -407,9 +420,15 @@ run_loop() {
             rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
             cast_stop; set_playing 0; return 0
         fi
-        if consume_control "$SIG_NEXT"; then i=$((i+1)); continue; fi
+        if consume_control "$SIG_NEXT"; then
+            player_log "NEXT consumed before track start; moving from index $i to $((i+1))"
+            i=$((i+1)); continue
+        fi
         if consume_control "$SIG_PREV"; then
-            i=$((i-1)); [ "$i" -lt 0 ] && i=0; continue
+            local old_i="$i"
+            i=$((i-1)); [ "$i" -lt 0 ] && i=0
+            player_log "PREVIOUS consumed before track start; moving from index $old_i to $i"
+            continue
         fi
 
         while [ -f "$PAUSED_FILE" ]; do
@@ -434,12 +453,14 @@ run_loop() {
         printf '%s\n' "$name" > "$FILE_FILE"
         set_playing 1
         rm -f "$PAUSED_FILE"
-        echo "[$(date '+%H:%M:%S')] Playing [$((i+1))/$total]: $name" >> "$STATE_DIR/loop.log"
+        player_log "NOW PLAYING [$((i+1))/$total] folder='$folder' track='$name'"
+        player_log "CAST LOAD: sending track to Google Home"
 
         if ! cast_play "$url"; then
+            player_log "CAST LOAD WARNING: first load attempt failed for '$name'; retrying in 2s"
             sleep 2
             if ! cast_play "$url"; then
-                echo "[$(date '+%H:%M:%S')] Cast load failed twice: $name" >> "$STATE_DIR/loop.log"
+                player_log "CAST LOAD FAILED TWICE: $name"
                 i=$((i+1)); [ "$single" = "1" ] && break
                 continue
             fi
@@ -452,18 +473,27 @@ run_loop() {
                 cast_stop; set_playing 0; return 0
             fi
             if consume_control "$SIG_NEXT"; then
+                local old_i="$i"
                 i=$((i+1))
-                [ "$i" -ge "$total" ] && cast_stop
+                player_log "NEXT received during playback: index $old_i -> $i"
+                if [ "$i" -ge "$total" ]; then
+                    player_log "NEXT: end of playlist reached; stopping Google Home"
+                    cast_stop
+                fi
                 break
             fi
             if consume_control "$SIG_PREV"; then
+                local old_i="$i"
                 i=$((i-1)); [ "$i" -lt 0 ] && i=0
+                player_log "PREVIOUS received during playback: index $old_i -> $i"
                 break
             fi
             if [ -f "$PAUSED_FILE" ]; then sleep 1; continue; fi
 
             status="$(cast_status)"
-            if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
+            if [ -z "$status" ]; then
+                player_log "CAST STATUS: empty response; waiting for Google Home"
+            elif printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
                 seen_active=1; misses=0; startup_checks=0
             elif [ "$seen_active" -eq 1 ]; then
                 misses=$((misses+1))
@@ -475,7 +505,7 @@ run_loop() {
                     if [ "$load_retries" -le 2 ] && cast_play "$url"; then
                         startup_checks=0
                     else
-                        echo "[$(date '+%H:%M:%S')] Track never became active after retries: $name" >> "$STATE_DIR/loop.log"
+                        player_log "PLAYBACK ERROR: track never became active after retries: $name"
                         i=$((i+1)); break
                     fi
                 fi
@@ -531,8 +561,12 @@ case "$1" in
             run_loop "$fld" 0
         done < "$2"
         ;;
-    next)        request_control "$SIG_NEXT"; echo "next requested" ;;
-    prev)        request_control "$SIG_PREV"; echo "prev requested" ;;
+    next)
+        if request_control "$SIG_NEXT"; then player_log "CONTROL REQUEST: NEXT button/command received"; echo "next requested"; else player_log "CONTROL ERROR: could not queue NEXT"; echo "next request failed"; exit 1; fi
+        ;;
+    prev)
+        if request_control "$SIG_PREV"; then player_log "CONTROL REQUEST: PREVIOUS button/command received"; echo "prev requested"; else player_log "CONTROL ERROR: could not queue PREVIOUS"; echo "prev request failed"; exit 1; fi
+        ;;
     pause)
         cast_pause
         set_playing 0
