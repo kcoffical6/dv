@@ -211,6 +211,21 @@ cmd_folders() {
     cat "$out"
 }
 
+cmd_playlist() {
+    local folder="$1"
+    ensure_cache "$folder" "$2" || return 1
+    python3 -c '
+import json,sys
+rows=[]
+with open(sys.argv[1], encoding="utf-8") as f:
+    for index,line in enumerate(f):
+        parts=line.rstrip("\n").split("\t",1)
+        if len(parts)==2:
+            rows.append({"index":index,"name":parts[0],"url":parts[1]})
+print(json.dumps(rows, ensure_ascii=False))
+' "$CACHE_DIR/songs_$(key_of "$folder").tsv"
+}
+
 cmd_songs() { ensure_cache "$1" "$2"; cut -f1 "$CACHE_DIR/songs_$(key_of "$1").tsv"; }
 cmd_urls()  { ensure_cache "$1" "$2"; cut -f2 "$CACHE_DIR/songs_$(key_of "$1").tsv"; }
 
@@ -459,6 +474,7 @@ run_loop() {
 case "$1" in
     folders)     cmd_folders "$2" ;;
     songs)       cmd_songs "$2" "$3" ;;
+    playlist)    cmd_playlist "$2" "$3" ;;
     urls)        cmd_urls "$2" "$3" ;;
     search)      cmd_search "$2" ;;
     play-one)    
