@@ -323,16 +323,19 @@ class H(BaseHTTPRequestHandler):
                 return self._json(d)
                 
             if p == '/api/getip':
-                # If refresh=1 is passed, force play.sh to run the auto-detect script
-                if q.get('refresh'):
-                    run_out(['getip'], timeout=10) 
-                
-                # Read the freshly saved IP from the file
                 ip_file = os.path.expanduser("~/.player/device_ip")
+                if q.get('refresh'):
+                    # Do not return a stale saved address when discovery fails.
+                    ok, out, err = run_sync(['getip'], timeout=12)
+                    ip = out.strip()
+                    if ok and ip and ip != 'Not Found':
+                        return self._json({'ip': ip, 'source': 'discovery'})
+                    return self._json({'ip': 'Not Found', 'error': (err or 'Google Home not discovered').strip()})
                 if os.path.exists(ip_file):
                     with open(ip_file, 'r') as f:
                         ip = f.read().strip()
-                    return self._json({'ip': ip})
+                    if ip:
+                        return self._json({'ip': ip, 'source': 'saved'})
                 return self._json({'ip': 'Not Found'})
             if p == '/api/setip':
                 ip = q.get('ip',[''])[0].strip()
