@@ -560,6 +560,7 @@ case "$1" in
                 if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then break; fi
                 sleep 1
             done
+            if [ -f "$SIG_STOP" ]; then continue; fi
             if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then continue; fi
 
             entry="${lines[$i]}"
