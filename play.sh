@@ -2,7 +2,9 @@
 export LANG=en_US.UTF-8
 export LC_ALL=en_US.UTF-8
 
-DEVICE_IP="192.168.1.8"
+# Google Home identity is stable; its DHCP IP may change.
+GOOGLE_HOME_MAC="${GOOGLE_HOME_MAC:-ac:67:84:3a:57:ce}"
+DEVICE_IP=""
 RCLONE_CFG="/sdcard/Download/rclone.conf"
 REMOTE="4"
 BASE_PATH="4/songs"
@@ -28,19 +30,62 @@ PAUSED_FILE="$STATE_DIR/paused"
 CACHE_TTL=600
 GC="$HOME/go/bin/go-chromecast"
 
-# Discover the Google Cast speaker by its advertised name when the saved IP fails.
+# Resolve the Google Home's current DHCP address using its stable MAC first.
+# Termux may expose the neighbour table through /proc/net/arp or ip neigh.
+find_google_home_ip_by_mac() {
+    local found="" target
+    target="$(printf '%s' "$GOOGLE_HOME_MAC" | tr '[:upper:]' '[:lower:]')"
+    [ -n "$target" ] || return 1
+
+    found=$(awk -v mac="$target" '
+        tolower($4)==mac && $3!="0x0" {print $1; exit}
+    ' /proc/net/arp 2>/dev/null)
+
+    if [ -z "$found" ] && command -v ip >/dev/null 2>&1; then
+        found=$(ip neigh show 2>/dev/null | awk -v mac="$target" '
+            {
+                for (i=1; i<NF; i++) {
+                    if ($i=="lladdr" && tolower($(i+1))==mac) {
+                        print $1
+                        exit
+                    }
+                }
+            }')
+    fi
+
+    if [ -n "$found" ] && python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$found" >/dev/null 2>&1; then
+        printf '%s\\n' "$found"
+        return 0
+    fi
+    return 1
+}
+
+save_device_ip() {
+    local ip="$1"
+    [ -n "$ip" ] || return 1
+    DEVICE_IP="$ip"
+    printf '%s\\n' "$DEVICE_IP" > "$STATE_DIR/device_ip"
+}
+
+# MAC lookup is authoritative. Chromecast discovery is a fallback when
+# Termux cannot currently see the device's neighbour-table entry.
 discover_cast_ip() {
     local found=""
+    found="$(find_google_home_ip_by_mac)" && {
+        save_device_ip "$found"
+        return 0
+    }
+
     if command -v python3 >/dev/null 2>&1; then
         found=$(python3 - <<'PYCAST' 2>/dev/null
 try:
     import pychromecast
-    casts, browser = pychromecast.get_chromecasts(timeout=1)
+    casts, browser = pychromecast.get_chromecasts(timeout=2)
     try:
         for cast in casts:
             name = (getattr(cast, "name", "") or "").lower()
             host = getattr(getattr(cast, "cast_info", None), "host", "") or ""
-            if host and ("nest" in name or ("google" in name and "mini" in name)):
+            if host and ("google" in name or "nest" in name or "home" in name):
                 print(host)
                 break
     finally:
@@ -50,38 +95,30 @@ except Exception:
 PYCAST
 )
     fi
-    if [ -n "$found" ]; then
-        DEVICE_IP="$found"
-        printf '%s\n' "$DEVICE_IP" > "$STATE_DIR/device_ip"
-        return 0
-    fi
-    found=$(awk 'tolower($4)=="ac:67:84:3a:57:ce" {print $1; exit}' /proc/net/arp 2>/dev/null)
-    if [ -n "$found" ]; then
-        DEVICE_IP="$found"
-        printf '%s\n' "$DEVICE_IP" > "$STATE_DIR/device_ip"
+
+    if [ -n "$found" ] && python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$found" >/dev/null 2>&1; then
+        save_device_ip "$found"
         return 0
     fi
     return 1
 }
 
-# Refresh the speaker address before EVERY Cast command. If discovery is unavailable,
-# use the last saved IP and retry discovery once if that command fails.
+# Do not send commands to a fabricated/default address. If the saved address
+# is stale, rediscover by MAC and retry once.
 cast_retry() {
-    # Use the last known speaker IP immediately.
     local rc
+    if [ -z "$DEVICE_IP" ]; then
+        discover_cast_ip || return 1
+    fi
     "$GC" -a "$DEVICE_IP" "$@"
     rc=$?
-
-    # Only rediscover the speaker if the command fails.
-    if [ "$rc" -ne 0 ]; then
-        if discover_cast_ip; then
-            "$GC" -a "$DEVICE_IP" "$@"
-            return $?
-        fi
+    if [ "$rc" -ne 0 ] && discover_cast_ip; then
+        "$GC" -a "$DEVICE_IP" "$@"
+        return $?
     fi
-
     return "$rc"
 }
+
 cast_play()   { cast_retry load "$1" >/dev/null 2>&1; }
 cast_pause()  { cast_retry pause >/dev/null 2>&1; }
 cast_resume() { cast_retry unpause >/dev/null 2>&1; }
@@ -377,7 +414,7 @@ case "$1" in
     queue)       cat "$STATE_DIR/queue.txt" 2>/dev/null || echo "" ;;
     setvol)      set_volume "$2" ;;
     setip)       set_device_ip "$2" ;;
-    getip)       auto_detect_ip; [ -n "$DEVICE_IP" ] && echo "$DEVICE_IP" ;;
+    getip)       get_device_ip ;;
     duration)    cmd_duration "$2" ;;
     clear-queue) rm -f "$STATE_DIR/queue.txt" ;;
     battery)     cmd_battery ;;
