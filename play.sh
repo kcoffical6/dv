@@ -310,16 +310,16 @@ run_loop() {
     [ -s "$tsv" ] || { set_playing 0; return 0; }
     mapfile -t lines < "$tsv"
     local -a display_indices=()
-    local total=\${#lines[@]}
+    local total=${#lines[@]}
 
     # Shuffle exactly once, retaining original indexes for correct UI highlighting.
     if [ "$start" = "random" ]; then
         local -a original_lines=() order=()
-        original_lines=("\${lines[@]}")
+        original_lines=("${lines[@]}")
         mapfile -t order < <(shuf -i 0-$((total-1)))
         lines=()
-        for original_index in "\${order[@]}"; do
-            lines+=("\${original_lines[$original_index]}")
+        for original_index in "${order[@]}"; do
+            lines+=("${original_lines[$original_index]}")
             display_indices+=("$original_index")
         done
         start=0
