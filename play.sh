@@ -308,6 +308,11 @@ request_control() {
     rm -f "$lock/pid"
     rmdir "$lock" 2>/dev/null
 }
+has_control() {
+    local n
+    n=$(cat "$1" 2>/dev/null)
+    [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ]
+}
 consume_control() {
     local file="$1" lock="${1}.lock" owner n result=1 tries=0
     while ! mkdir "$lock" 2>/dev/null; do
@@ -383,9 +388,11 @@ run_loop() {
 
         while [ -f "$PAUSED_FILE" ]; do
             [ -f "$SIG_STOP" ] && break
+            if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then break; fi
             sleep 1
         done
         [ -f "$SIG_STOP" ] && continue
+        if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then continue; fi
 
         local entry name url
         entry="${lines[$i]}"
@@ -547,10 +554,10 @@ case "$1" in
 
             while [ -f "$PAUSED_FILE" ]; do
                 [ -f "$SIG_STOP" ] && break
-                [ -f "$SIG_NEXT" ] && { rm -f "$PAUSED_FILE"; break; }
-                [ -f "$SIG_PREV" ] && { rm -f "$PAUSED_FILE"; break; }
+                if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then break; fi
                 sleep 1
             done
+            if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then continue; fi
 
             entry="${lines[$i]}"
             fld=$(printf '%s' "$entry" | cut -f1)
