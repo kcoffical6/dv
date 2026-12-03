@@ -559,11 +559,11 @@ async function performSearch(term){
   }
   list.innerHTML = results.map((item, i) => {
     const fEnc = encodeURIComponent(item.folder);
-    return '<div class="song" data-folder="'+esc(item.folder)+'" data-idx="'+item.index+'" onclick="playOne(\\''+fEnc+'\\', '+item.index+')">'+
+    return '<div class="song" data-folder="'+esc(item.folder)+'" data-idx="'+item.index+'" onclick="playOne(\''+fEnc+'\', '+item.index+')">'+
       '<div class="song-idx">'+(i+1)+'</div>'+
       '<div class="song-name">'+esc(item.name)+'</div>'+
       '<div class="song-folder" style="font-size:10px;color:var(--text-mute);">'+esc(item.folder)+'</div>'+
-      '<button class="song-play" onclick="event.stopPropagation();playOne(\\''+fEnc+'\\', '+item.index+')">▶</button>'+
+      '<button class="song-play" onclick="event.stopPropagation();playOne(\''+fEnc+'\', '+item.index+')">▶</button>'+
     '</div>';
   }).join('');
 }
