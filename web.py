@@ -43,8 +43,16 @@ def run_sync(args, timeout=15):
 def run_out(args, timeout=15): return run_sync(args, timeout)[1]
 
 def _spawn(args):
-    # Serialize starts so two quick play requests cannot kill each other's process.
-    with spawn_lock:
+    # Serialize starts and invalidate controls queued for the previous playlist.
+    global control_generation
+    with spawn_lock, control_lock:
+        control_generation += 1
+        while True:
+            try:
+                control_queue.get_nowait()
+                control_queue.task_done()
+            except queue.Empty:
+                break
         log(f"Spawning: play.sh {' '.join(args)}")
         os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
         subprocess.run(["bash", PLAY, "kill-loop"], stdout=subprocess.DEVNULL,
@@ -82,14 +90,19 @@ def find_rclone_port():
 import queue
 
 control_queue = queue.Queue()
+control_lock = threading.Lock()
+control_generation = 0
 
 def control_worker():
     while True:
-        args = control_queue.get()
+        generation, args = control_queue.get()
         try:
-            ok, out, err = run_sync(args, timeout=15)
-            if not ok:
-                log(f"Control failed: {args[0]}: {err or out}")
+            with control_lock:
+                if generation != control_generation:
+                    continue
+                ok, out, err = run_sync(args, timeout=15)
+                if not ok:
+                    log(f"Control failed: {args[0]}: {err or out}")
         finally:
             control_queue.task_done()
 
@@ -304,7 +317,7 @@ class H(BaseHTTPRequestHandler):
             if p in ('/api/setvol','/api/next','/api/prev','/api/pause','/api/resume','/api/stop'):
                 cmd = p.split('/')[-1]
                 args = [cmd, form.get('value',['60'])[0]] if cmd == 'setvol' else [cmd]
-                control_queue.put(args)
+                control_queue.put((control_generation, args))
                 return self._json({'msg':cmd, 'queued':True})
                 
             self._json({'error':'unknown'}, 404)
