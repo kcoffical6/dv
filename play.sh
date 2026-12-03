@@ -485,7 +485,7 @@ case "$1" in
         total=${#lines[@]}
         [ "$total" -eq 0 ] && { set_playing 0; exit 0; }
         
-        rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
+        rm -f "$SIG_STOP"
         i=0
         while [ "$i" -ge 0 ] && [ "$i" -lt "$total" ]; do
             if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; cast_stop; set_playing 0; exit 0; fi
