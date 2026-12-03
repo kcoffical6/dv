@@ -287,7 +287,7 @@ class H(BaseHTTPRequestHandler):
                 qfile = os.path.expanduser("~/.player/queue.txt")
                 os.makedirs(os.path.dirname(qfile), exist_ok=True)
                 with open(qfile, "w", encoding="utf-8") as f:
-                    f.write(folder + "\n")
+                    f.write("")
                 _spawn(['_run', folder, idx])
                 return self._json({'msg':'Playing'})
                 
@@ -297,7 +297,7 @@ class H(BaseHTTPRequestHandler):
                     return self._json({'error': 'folder required'}, 400)
                 os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qfile = os.path.expanduser("~/.player/queue.txt")
-                with open(qfile, "w") as f: f.write(folder + "\n")
+                with open(qfile, "w") as f: f.write("")
                 _spawn(['_run', folder, '0'])
                 return self._json({'msg':'Started'})
                 
