@@ -556,7 +556,7 @@ case "$1" in
                 fi
             fi
 
-            local seen_active=0 misses=0 startup_checks=0 load_retries=0 status
+            seen_active=0; misses=0; startup_checks=0; load_retries=0; status=""
             while true; do
                 if [ -f "$SIG_STOP" ]; then
                     rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
