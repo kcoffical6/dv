@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 export LANG=en_US.UTF-8
 export LC_ALL=en_US.UTF-8
+set -o pipefail
 
 # Google Home identity is stable; its DHCP IP may change.
 GOOGLE_HOME_MAC="${GOOGLE_HOME_MAC:-ac:67:84:3a:57:ce}"
@@ -140,10 +141,10 @@ key_of() { echo -n "$1" | md5sum | cut -d' ' -f1; }
 build_cache() {
     local folder="$1" key out tmp rpath
     key=$(key_of "$folder")
-    out="$CACHE_DIR/songs_\${key}.tsv"
-    tmp="\${out}.tmp.$$"
-    rpath="\${REMOTE}:\${BASE_PATH}/\${folder}/"
-    [ "$folder" = "$ROOT_LABEL" ] && rpath="\${REMOTE}:\${BASE_PATH}/"
+    out="$CACHE_DIR/songs_${key}.tsv"
+    tmp="${out}.tmp.$$"
+    rpath="${REMOTE}:${BASE_PATH}/${folder}/"
+    [ "$folder" = "$ROOT_LABEL" ] && rpath="${REMOTE}:${BASE_PATH}/"
 
     if ! rclone --config "$RCLONE_CFG" lsf "$rpath" --files-only 2>/dev/null | \
         FOLDER="$folder" BASE_URL="$BASE_URL" BASE_PATH="$BASE_PATH" ROOT_LABEL="$ROOT_LABEL" python3 -c '
@@ -154,7 +155,7 @@ prefix = os.environ["BASE_PATH"]
 root = os.environ["ROOT_LABEL"]
 rows = []
 for line in sys.stdin:
-    name = line.rstrip("\\n")
+    name = line.rstrip("\n")
     if not name: continue
     encoded_name = urllib.parse.quote(name, safe="")
     if folder == root:
@@ -164,11 +165,11 @@ for line in sys.stdin:
         url = f"{base}/{prefix}/{encoded_folder}/{encoded_name}"
     def natural_key(value):
         return [int(part) if part.isdigit() else part.casefold()
-                for part in re.split(r"(\\d+)", value)]
+                for part in re.split(r"(\d+)", value)]
     rows.append((name, url))
 rows.sort(key=lambda row: natural_key(row[0]))
 for name, url in rows:
-    print(f"{name}\\t{url}")
+    print(f"{name}\t{url}")
 ' > "$tmp"; then
         rm -f "$tmp"
         return 1
@@ -256,7 +257,7 @@ set_volume()  { echo "$1" > "$VOLUME_FILE"; cast_vol "$1"; }
 
 # Count navigation presses instead of touch flags, which collapse rapid taps.
 request_control() {
-    local file="$1" lock="\${1}.lock" owner n tries=0
+    local file="$1" lock="${1}.lock" owner n tries=0
     while ! mkdir "$lock" 2>/dev/null; do
         owner=$(cat "$lock/pid" 2>/dev/null)
         if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$lock" 2>/dev/null; continue; fi
@@ -265,12 +266,12 @@ request_control() {
     done
     printf '%s\n' "$$" > "$lock/pid"
     n=$(cat "$file" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
-    printf '%s\n' "$((n+1))" > "\${file}.tmp.$$"
-    mv "\${file}.tmp.$$" "$file"
+    printf '%s\n' "$((n+1))" > "${file}.tmp.$$"
+    mv "${file}.tmp.$$" "$file"
     rmdir "$lock" 2>/dev/null
 }
 consume_control() {
-    local file="$1" lock="\${1}.lock" owner n result=1 tries=0
+    local file="$1" lock="${1}.lock" owner n result=1 tries=0
     while ! mkdir "$lock" 2>/dev/null; do
         owner=$(cat "$lock/pid" 2>/dev/null)
         if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$lock" 2>/dev/null; continue; fi
@@ -281,8 +282,8 @@ consume_control() {
     n=$(cat "$file" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
     if [ "$n" -gt 0 ]; then
         n=$((n-1))
-        printf '%s\n' "$n" > "\${file}.tmp.$$"
-        mv "\${file}.tmp.$$" "$file"
+        printf '%s\n' "$n" > "${file}.tmp.$$"
+        mv "${file}.tmp.$$" "$file"
         result=0
     fi
     rmdir "$lock" 2>/dev/null
@@ -298,7 +299,7 @@ kill_loop() {
 }
 
 run_loop() {
-    local folder="$1" start="$2" single="\${3:-0}"
+    local folder="$1" start="$2" single="${3:-0}"
     ensure_cache "$folder" || {
         echo "[$(date '+%H:%M:%S')] Could not refresh song list for: $folder" >> "$STATE_DIR/loop.log"
         set_playing 0
@@ -310,15 +311,15 @@ run_loop() {
 
     # Shuffle exactly once, then navigate through the shuffled order.
     if [ "$start" = "random" ]; then
-        mapfile -t lines < <(printf '%s\n' "\${lines[@]}" | shuf)
+        mapfile -t lines < <(printf '%s\n' "${lines[@]}" | shuf)
         start=0
     fi
-    local total=\${#lines[@]}
+    local total=${#lines[@]}
     [ "$total" -eq 0 ] && { set_playing 0; return 0; }
     [[ "$start" =~ ^[0-9]+$ ]] || start=0
     [ "$start" -lt "$total" ] || { set_playing 0; return 0; }
 
-    rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
+    rm -f "$SIG_STOP"
     local i="$start"
     while [ "$i" -ge 0 ] && [ "$i" -lt "$total" ]; do
         if [ -f "$SIG_STOP" ]; then
@@ -337,7 +338,7 @@ run_loop() {
         [ -f "$SIG_STOP" ] && continue
 
         local entry name url
-        entry="\${lines[$i]}"
+        entry="${lines[$i]}"
         name=$(printf '%s' "$entry" | cut -f1)
         url=$(printf '%s' "$entry" | cut -f2-)
         if [ -z "$name" ] || [ -z "$url" ]; then
