@@ -395,17 +395,10 @@ function shuffleArray(items){
 }
 async function fetchQueue(folder){
   try {
-    const [names, urls] = await Promise.all([
-      get('/api/songs?folder='+encodeURIComponent(folder)),
-      get('/api/urls?folder='+encodeURIComponent(folder))
-    ]);
-    if(!Array.isArray(names) || !Array.isArray(urls)) return [];
-    if(names.length !== urls.length){
-      toast('Song list changed while loading. Refresh and try again.', true);
-      return [];
-    }
-    return names.map((name, i) => {
-      let url = urls[i];
+    const rows = await get('/api/playlist?folder='+encodeURIComponent(folder));
+    if(!Array.isArray(rows)) return [];
+    return rows.map(row => {
+      let url = row.url;
       if(!url) return null;
       try{
         const parsed = new URL(url);
@@ -413,7 +406,7 @@ async function fetchQueue(folder){
       }catch(e){}
       if(!url) return null;
       url += (url.includes('?') ? '&' : '?') + 'transcode=1';
-      return {name, url, folder, index:i};
+      return {name:row.name, url, folder, index:row.index};
     }).filter(Boolean);
   } catch(e) { return []; }
 }
