@@ -451,9 +451,14 @@ run_loop() {
                 rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
                 cast_stop; set_playing 0; return 0
             fi
-            if consume_control "$SIG_NEXT"; then cast_stop; i=$((i+1)); break; fi
+            if consume_control "$SIG_NEXT"; then
+                i=$((i+1))
+                [ "$i" -ge "$total" ] && cast_stop
+                break
+            fi
             if consume_control "$SIG_PREV"; then
-                cast_stop; i=$((i-1)); [ "$i" -lt 0 ] && i=0; break
+                i=$((i-1)); [ "$i" -lt 0 ] && i=0
+                break
             fi
             if [ -f "$PAUSED_FILE" ]; then sleep 1; continue; fi
 
@@ -573,8 +578,15 @@ case "$1" in
         i=0
         while [ "$i" -ge 0 ] && [ "$i" -lt "$total" ]; do
             if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; cast_stop; set_playing 0; exit 0; fi
-            if consume_control "$SIG_NEXT"; then cast_stop; sleep 1; i=$((i+1)); continue; fi
-            if consume_control "$SIG_PREV"; then cast_stop; sleep 1; i=$((i-1)); [ "$i" -lt 0 ] && i=0; continue; fi
+            if consume_control "$SIG_NEXT"; then
+                i=$((i+1))
+                [ "$i" -ge "$total" ] && cast_stop
+                continue
+            fi
+            if consume_control "$SIG_PREV"; then
+                i=$((i-1)); [ "$i" -lt 0 ] && i=0
+                continue
+            fi
 
             while [ -f "$PAUSED_FILE" ]; do
                 [ -f "$SIG_STOP" ] && break
@@ -610,9 +622,14 @@ case "$1" in
                     rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
                     cast_stop; set_playing 0; exit 0
                 fi
-                if consume_control "$SIG_NEXT"; then cast_stop; i=$((i+1)); break; fi
+                if consume_control "$SIG_NEXT"; then
+                    i=$((i+1))
+                    [ "$i" -ge "$total" ] && cast_stop
+                    break
+                fi
                 if consume_control "$SIG_PREV"; then
-                    cast_stop; i=$((i-1)); [ "$i" -lt 0 ] && i=0; break
+                    i=$((i-1)); [ "$i" -lt 0 ] && i=0
+                    break
                 fi
                 if [ -f "$PAUSED_FILE" ]; then sleep 1; continue; fi
 
