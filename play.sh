@@ -107,15 +107,36 @@ PYCAST
 # Do not send commands to a fabricated/default address. If the saved address
 # is stale, rediscover by MAC and retry once.
 cast_retry() {
-    local rc
+    local rc limit=10
+    # Status polling must never block the playback loop for a long time:
+    # the loop checks Next/Previous immediately after each status response.
+    [ "$1" = "status" ] && limit=4
+
     if [ -z "$DEVICE_IP" ]; then
         discover_cast_ip || return 1
     fi
-    "$GC" -a "$DEVICE_IP" "$@"
-    rc=$?
-    if [ "$rc" -ne 0 ] && discover_cast_ip; then
+
+    if command -v timeout >/dev/null 2>&1; then
+        timeout -k 1 "$limit" "$GC" -a "$DEVICE_IP" "$@"
+    else
         "$GC" -a "$DEVICE_IP" "$@"
-        return $?
+    fi
+    rc=$?
+
+    # A timed-out status query is not a stale-IP signal. Do not spend another
+    # timeout window rediscovering/retrying; let the loop process controls.
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        return "$rc"
+    fi
+
+    if [ "$rc" -ne 0 ] && discover_cast_ip; then
+        if command -v timeout >/dev/null 2>&1; then
+            timeout -k 1 "$limit" "$GC" -a "$DEVICE_IP" "$@"
+            return $?
+        else
+            "$GC" -a "$DEVICE_IP" "$@"
+            return $?
+        fi
     fi
     return "$rc"
 }
