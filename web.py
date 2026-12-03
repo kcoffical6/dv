@@ -9,6 +9,7 @@ HTML_PATH = os.path.expanduser("~/player.html")
 ADMIN_PASS = "changeme"  # <-- CHANGE THIS
 SCHEDULE_PATH = os.path.expanduser("~/.player/schedule.json")
 ADMIN_TOKENS = set()  # in-memory valid session tokens
+spawn_lock = threading.Lock()
 
 def _read_schedule():
     try:
@@ -41,17 +42,26 @@ def run_sync(args, timeout=15):
 def run_out(args, timeout=15): return run_sync(args, timeout)[1]
 
 def _spawn(args):
-    log(f"Spawning: play.sh {' '.join(args)}")
-    # Fire-and-forget kill; don't block the HTTP request on it.
-    subprocess.run(["bash", PLAY, "kill-loop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-    subprocess.run(["bash", PLAY, "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-    time.sleep(1)   # Wait for the speaker to actually stop
-    try: logf = open(os.path.expanduser("~/.player/loop.log"), "ab")
-    except: logf = subprocess.DEVNULL
-    proc = subprocess.Popen(["bash", PLAY] + args, start_new_session=True, stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=ENV, cwd=os.path.expanduser("~"))
-    with open(os.path.expanduser("~/.player/loop_pid"), "w") as f: f.write(str(proc.pid))
-    log(f"Started PID {proc.pid}")
-
+    # Serialize starts so two quick play requests cannot kill each other's process.
+    with spawn_lock:
+        log(f"Spawning: play.sh {' '.join(args)}")
+        os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
+        subprocess.run(["bash", PLAY, "kill-loop"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5, env=ENV,
+                       cwd=os.path.expanduser("~"))
+        subprocess.run(["bash", PLAY, "stop"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=8, env=ENV,
+                       cwd=os.path.expanduser("~"))
+        time.sleep(0.5)
+        log_path = os.path.expanduser("~/.player/loop.log")
+        with open(log_path, "ab") as logf:
+            proc = subprocess.Popen(["bash", PLAY] + args, start_new_session=True,
+                                    stdout=logf, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, env=ENV,
+                                    cwd=os.path.expanduser("~"))
+        with open(os.path.expanduser("~/.player/loop_pid"), "w") as f:
+            f.write(str(proc.pid))
+        log(f"Started PID {proc.pid}")
 _rclone_port = {"port": None, "ts": 0}
 def find_rclone_port():
     now = time.time()
@@ -136,36 +146,38 @@ class H(BaseHTTPRequestHandler):
                 import ipaddress
                 try:
                     parsed_ip = ipaddress.ip_address(ip)
-                    if parsed_ip.version != 4 or not str(parsed_ip).startswith("192.168.1."):
-                        return self._json({'ok': False, 'msg': 'IP must be an IPv4 address on 192.168.1.x'}, 400)
-                    ip = str(parsed_ip)
-                    os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
-                    with open(os.path.expanduser("~/.player/device_ip"), "w") as f: f.write(ip + "\n")
-                    play_path = os.path.expanduser("~/play.sh")
-                    with open(play_path, "r") as f: script = f.read()
-                    import re
-                    script = re.sub(r'^DEVICE_IP=.*$', f'DEVICE_IP="{ip}"', script, flags=re.MULTILINE)
-                    with open(play_path, "w") as f: f.write(script)
-                    return self._json({'ok': True, 'msg': 'IP saved'})
-                except Exception as e:
-                    return self._json({'ok': False, 'msg': str(e)}, 500)
-            if p == '/api/queue-folder': 
-                folder = form.get('folder',[''])[0]
+                    if parsed_ip.version != 4 or not parsed_ip.is_private:
+                        return self._json({'ok': False, 'msg': 'Enter a valid private IPv4 address'}, 400)
+                    ok, out, err = run_sync(['setip', str(parsed_ip)], timeout=5)
+                    return self._json({'ok': ok, 'msg': out.strip() if ok else err.strip()}, 200 if ok else 400)
+                except ValueError:
+                    return self._json({'ok': False, 'msg': 'Invalid IPv4 address'}, 400)
+            if p == '/api/queue-folder':
+                folder = form.get('folder',[''])[0].strip()
                 if not folder:
                     return self._json({'error': 'folder required'}, 400)
+                available = [x for x in run_out(['folders'], 20).splitlines() if x]
+                if folder not in available:
+                    return self._json({'error': 'folder not found'}, 404)
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qfile = os.path.expanduser("~/.player/queue.txt")
-                with open(qfile, "a") as f: f.write(folder + "\n")
+                with open(qfile, "a", encoding="utf-8") as f:
+                    f.write(folder + "\n")
                 return self._json({'msg':'Queued'})
 
             if p == '/api/queue-song':
-                folder = form.get('folder',[''])[0]
+                folder = form.get('folder',[''])[0].strip()
                 idx = form.get('index',['0'])[0]
                 if not folder or not idx.isdigit():
-                    return self._json({'error': 'folder and index required'}, 400)
+                    return self._json({'error': 'folder and numeric index required'}, 400)
+                names = [x for x in run_out(['songs', folder], 20).splitlines() if x]
+                if int(idx) >= len(names):
+                    return self._json({'error': 'song index is out of range'}, 404)
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qsfile = os.path.expanduser("~/.player/queue_songs.txt")
-                with open(qsfile, "a") as f: f.write(f"{folder}\t{idx}\n")
+                with open(qsfile, "a", encoding="utf-8") as f:
+                    f.write(f"{folder}\t{idx}\n")
                 return self._json({'msg':'Song queued'})
-
             if p == '/api/admin/login':
                 pw = form.get('password',[''])[0]
                 if pw == ADMIN_PASS:
@@ -245,8 +257,10 @@ class H(BaseHTTPRequestHandler):
                 return self._json({'msg': 'Playing all folders shuffled', 'count': len(all_urls)})
 
             if p == '/api/clear-queue':
-                qfile = os.path.expanduser("~/.player/queue.txt")
-                if os.path.exists(qfile): os.remove(qfile)
+                for name in ('queue.txt', 'queue_songs.txt'):
+                    path = os.path.expanduser("~/.player/" + name)
+                    if os.path.exists(path):
+                        os.remove(path)
                 return self._json({'msg':'Cleared'})
 
             if p == '/api/random':
@@ -259,11 +273,18 @@ class H(BaseHTTPRequestHandler):
                 _spawn(['_run', folder, 'random'])
                 return self._json({'msg': 'Shuffled playback started'})
 
-            if p == '/api/play-one': 
-                folder = form.get('folder',[''])[0]
-                if not folder:
-                    return self._json({'error': 'folder required'}, 400)
+            if p == '/api/play-one':
+                folder = form.get('folder',[''])[0].strip()
                 idx = form.get('index',['0'])[0]
+                if not folder or not idx.isdigit():
+                    return self._json({'error': 'folder and numeric index required'}, 400)
+                names = [x for x in run_out(['songs', folder], 20).splitlines() if x]
+                if int(idx) >= len(names):
+                    return self._json({'error': 'song index is out of range'}, 404)
+                qfile = os.path.expanduser("~/.player/queue.txt")
+                os.makedirs(os.path.dirname(qfile), exist_ok=True)
+                with open(qfile, "w", encoding="utf-8") as f:
+                    f.write(folder + "\n")
                 _spawn(['_run', folder, idx])
                 return self._json({'msg':'Playing'})
                 
@@ -307,11 +328,22 @@ class H(BaseHTTPRequestHandler):
 
             if p == '/api/queue-status':
                 qfile = os.path.expanduser("~/.player/queue.txt")
-                queue = []
+                qsfile = os.path.expanduser("~/.player/queue_songs.txt")
+                queued = []
                 if os.path.exists(qfile):
-                    with open(qfile) as f:
-                        queue = [line.strip() for line in f if line.strip()]
-                return self._json({'queue': queue})
+                    with open(qfile, encoding="utf-8") as f:
+                        queued.extend(["Folder: " + line.strip() for line in f if line.strip()])
+                if os.path.exists(qsfile):
+                    with open(qsfile, encoding="utf-8") as f:
+                        entries = [line.rstrip("\n").split("\t", 1) for line in f if line.strip()]
+                    for folder, idx in entries:
+                        try:
+                            names = [x for x in run_out(['songs', folder], 20).splitlines() if x]
+                            label = names[int(idx)] if int(idx) < len(names) else "Unknown song"
+                        except Exception:
+                            label = "Unknown song"
+                        queued.append(f"Song: {label} — {folder}")
+                return self._json({'queue': queued})
 
             if p == '/api/schedule':
                 return self._json(_read_schedule())
@@ -342,8 +374,8 @@ class H(BaseHTTPRequestHandler):
                 import ipaddress
                 try:
                     parsed_ip = ipaddress.ip_address(ip)
-                    if parsed_ip.version != 4 or not str(parsed_ip).startswith("192.168.1."):
-                        return self._json({'ok': False, 'msg': 'IP must be an IPv4 address on 192.168.1.x'}, 400)
+                    if parsed_ip.version != 4 or not parsed_ip.is_private:
+                        return self._json({'ok': False, 'msg': 'Enter a valid private IPv4 address'}, 400)
                 except ValueError:
                     return self._json({'ok': False, 'msg': 'Invalid IPv4 address'}, 400)
                 ok, out, err = run_sync(['setip', str(parsed_ip)], timeout=5)
