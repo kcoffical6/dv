@@ -29,6 +29,7 @@ def _is_admin(handler):
     return tok and tok in ADMIN_TOKENS
 
 WORKER_URL = "https://rclone-proxy.render-left067.workers.dev"
+ROOT_LABEL = "🎵 (Root Songs)"
 ENV = {**os.environ, "PATH": "/data/data/com.termux/files/usr/bin:" + os.path.expanduser("~/go/bin") + ":" + os.environ.get("PATH","")}
 
 def log(msg): print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
@@ -380,6 +381,32 @@ class H(BaseHTTPRequestHandler):
                     return self._json({'ok': False, 'msg': 'Invalid IPv4 address'}, 400)
                 ok, out, err = run_sync(['setip', str(parsed_ip)], timeout=5)
                 return self._json({'ok': ok, 'msg': out.strip() if ok else err.strip()}, 200 if ok else 400)
+            if p == '/api/search':
+                term = q.get('q',[''])[0].strip()
+                if not term:
+                    return self._json([])
+                out = run_out(['search', term], timeout=35)
+                paths = [line for line in out.splitlines() if line]
+                grouped = {}
+                for relpath in paths:
+                    if '/' in relpath:
+                        folder, name = relpath.rsplit('/', 1)
+                        # The current browser player exposes root and first-level folders.
+                        if '/' in folder:
+                            continue
+                    else:
+                        folder, name = ROOT_LABEL, relpath
+                    grouped.setdefault(folder, []).append(name)
+                results = []
+                for folder, wanted in grouped.items():
+                    names = run_out(['songs', folder], timeout=20).splitlines()
+                    positions = {}
+                    for idx, name in enumerate(names):
+                        positions.setdefault(name, idx)
+                    for name in wanted:
+                        if name in positions:
+                            results.append({'folder': folder, 'index': positions[name], 'name': name})
+                return self._json(results)
             if p == '/api/folders': return self._json([x for x in run_out(['folders'], 20).strip().split('\n') if x])
             if p == '/api/songs': return self._json([x for x in run_out(['songs', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
             if p == '/api/urls': return self._json([x for x in run_out(['urls', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
