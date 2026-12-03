@@ -18,7 +18,7 @@ CACHE_DIR="$STATE_DIR/cache"
 
 # Persistent live diagnostics: view them in Termux with tail -f ~/.player/loop.log
 player_log() {
-    printf '[%s] %s\\n' "$(date '+%H:%M:%S')" "$*" >> "$STATE_DIR/loop.log"
+    printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$STATE_DIR/loop.log"
 }
 
 [ -s "$STATE_DIR/device_ip" ] && DEVICE_IP="$(cat "$STATE_DIR/device_ip")"
