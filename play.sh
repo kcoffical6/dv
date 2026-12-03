@@ -526,7 +526,7 @@ case "$1" in
     setip)       set_device_ip "$2" ;;
     getip)       get_device_ip ;;
     duration)    cmd_duration "$2" ;;
-    clear-queue) rm -f "$STATE_DIR/queue.txt" "$STATE_DIR/queue_songs.txt" ;;
+    clear-queue) rm -f "$STATE_DIR/queue.txt" "$STATE_DIR/queue_songs.txt" "$STATE_DIR/day_queue.txt" ;;
     battery)     cmd_battery ;;
     status)
         echo "folder: $(cat "$FOLDER_FILE")"
