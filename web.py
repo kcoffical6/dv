@@ -272,7 +272,7 @@ class H(BaseHTTPRequestHandler):
                 # Mirror play-folder: clear the queue so stale entries don't replay after shuffle ends
                 os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qfile = os.path.expanduser("~/.player/queue.txt")
-                with open(qfile, "w") as f: f.write(folder + "\n")
+                with open(qfile, "w") as f: f.write("")
                 _spawn(['_run', folder, 'random'])
                 return self._json({'msg': 'Shuffled playback started'})
 
@@ -338,17 +338,6 @@ class H(BaseHTTPRequestHandler):
                 if os.path.exists(qfile):
                     with open(qfile, encoding="utf-8") as f:
                         folder_items = [line.strip() for line in f if line.strip()]
-                # The first folder entry is a playback sentinel, not a queued item.
-                playing_file = os.path.expanduser("~/.player/playing")
-                paused_file = os.path.expanduser("~/.player/paused")
-                current_file = os.path.expanduser("~/.player/current_folder")
-                try:
-                    active = (open(playing_file).read().strip() == "1") or os.path.exists(paused_file)
-                    current = open(current_file, encoding="utf-8").read().strip()
-                    if active and folder_items and folder_items[0] == current:
-                        folder_items = folder_items[1:]
-                except Exception:
-                    pass
                 queued.extend(["Folder: " + folder for folder in folder_items])
                 if os.path.exists(qsfile):
                     with open(qsfile, encoding="utf-8") as f:
