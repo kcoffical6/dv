@@ -489,8 +489,8 @@ case "$1" in
         i=0
         while [ "$i" -ge 0 ] && [ "$i" -lt "$total" ]; do
             if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; cast_stop; set_playing 0; exit 0; fi
-            if [ -f "$SIG_NEXT" ]; then rm -f "$SIG_NEXT"; cast_stop; sleep 1; i=$((i+1)); continue; fi
-            if [ -f "$SIG_PREV" ]; then rm -f "$SIG_PREV"; cast_stop; sleep 1; i=$((i-1)); [ "$i" -lt 0 ] && i=0; continue; fi
+            if consume_control "$SIG_NEXT"; then cast_stop; sleep 1; i=$((i+1)); continue; fi
+            if consume_control "$SIG_PREV"; then cast_stop; sleep 1; i=$((i-1)); [ "$i" -lt 0 ] && i=0; continue; fi
 
             while [ -f "$PAUSED_FILE" ]; do
                 [ -f "$SIG_STOP" ] && break
@@ -521,8 +521,8 @@ case "$1" in
             miss=0
             while true; do
                 if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; cast_stop; set_playing 0; exit 0; fi
-                if [ -f "$SIG_NEXT" ]; then rm -f "$SIG_NEXT"; cast_stop; sleep 1; i=$((i+1)); break; fi
-                if [ -f "$SIG_PREV" ]; then rm -f "$SIG_PREV"; cast_stop; sleep 1; i=$((i-1)); [ "$i" -lt 0 ] && i=0; break; fi
+                if consume_control "$SIG_NEXT"; then cast_stop; sleep 1; i=$((i+1)); break; fi
+                if consume_control "$SIG_PREV"; then cast_stop; sleep 1; i=$((i-1)); [ "$i" -lt 0 ] && i=0; break; fi
                 
                 if is_playing; then 
                     miss=0 
