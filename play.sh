@@ -138,32 +138,43 @@ cast_vol() {
 key_of() { echo -n "$1" | md5sum | cut -d' ' -f1; }
 
 build_cache() {
-    local folder="$1"
-    local key=$(key_of "$folder")
-    local out="$CACHE_DIR/songs_${key}.tsv"
-    local rpath="${REMOTE}:${BASE_PATH}/${folder}/"
-    [ "$folder" = "$ROOT_LABEL" ] && rpath="${REMOTE}:${BASE_PATH}/"
-    
-    rclone --config "$RCLONE_CFG" lsf "$rpath" --files-only 2>/dev/null | \
-    python3 -c "
-import sys, urllib.parse
-folder = '''$folder'''
-base = '$BASE_URL'
-prefix = '$BASE_PATH'
-root = '''$ROOT_LABEL'''
-for line in sys.stdin:
-    fname = line.rstrip('\n')
-    if not fname: continue
-    ef = urllib.parse.quote(fname, safe='')
-    if folder == root:
-        url = f'{base}/{prefix}/{ef}'
-    else:
-        ec = urllib.parse.quote(folder, safe='')
-        url = f'{base}/{prefix}/{ec}/{ef}'
-    print(f'{fname}\t{url}')
-" > "$out"
-}
+    local folder="$1" key out tmp rpath
+    key=$(key_of "$folder")
+    out="$CACHE_DIR/songs_\${key}.tsv"
+    tmp="\${out}.tmp.$$"
+    rpath="\${REMOTE}:\${BASE_PATH}/\${folder}/"
+    [ "$folder" = "$ROOT_LABEL" ] && rpath="\${REMOTE}:\${BASE_PATH}/"
 
+    if ! rclone --config "$RCLONE_CFG" lsf "$rpath" --files-only 2>/dev/null | \
+        FOLDER="$folder" BASE_URL="$BASE_URL" BASE_PATH="$BASE_PATH" ROOT_LABEL="$ROOT_LABEL" python3 -c '
+import os, sys, urllib.parse, re
+folder = os.environ["FOLDER"]
+base = os.environ["BASE_URL"]
+prefix = os.environ["BASE_PATH"]
+root = os.environ["ROOT_LABEL"]
+rows = []
+for line in sys.stdin:
+    name = line.rstrip("\\n")
+    if not name: continue
+    encoded_name = urllib.parse.quote(name, safe="")
+    if folder == root:
+        url = f"{base}/{prefix}/{encoded_name}"
+    else:
+        encoded_folder = urllib.parse.quote(folder, safe="")
+        url = f"{base}/{prefix}/{encoded_folder}/{encoded_name}"
+    def natural_key(value):
+        return [int(part) if part.isdigit() else part.casefold()
+                for part in re.split(r"(\\d+)", value)]
+    rows.append((name, url))
+rows.sort(key=lambda row: natural_key(row[0]))
+for name, url in rows:
+    print(f"{name}\\t{url}")
+' > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    mv "$tmp" "$out"
+}
 ensure_cache() {
     local folder="$1" force="$2"
     local out="$CACHE_DIR/songs_$(key_of "$folder").tsv"
@@ -206,12 +217,11 @@ cmd_battery() {
 
 set_device_ip() {
     local newip="$1"
-    if ! echo "$newip" | grep -qE '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'; then
-        echo "ERROR: invalid IP"
+    if ! python3 -c 'import ipaddress,sys; ip=ipaddress.ip_address(sys.argv[1]); assert ip.version == 4 and ip.is_private' "$newip" >/dev/null 2>&1; then
+        echo "ERROR: enter a valid private IPv4 address"
         return 1
     fi
-    echo "$newip" > "$STATE_DIR/device_ip"
-    sed -i "s/^DEVICE_IP=.*/DEVICE_IP=\"$newip\"/" "$0"
+    save_device_ip "$newip"
     echo "IP set to $newip"
 }
 
@@ -244,131 +254,170 @@ get_playing() { cat "$PLAYING_FILE" 2>/dev/null || echo "0"; }
 get_volume()  { cat "$VOLUME_FILE" 2>/dev/null || echo "60"; }
 set_volume()  { echo "$1" > "$VOLUME_FILE"; cast_vol "$1"; }
 
+# Count navigation presses instead of touch flags, which collapse rapid taps.
+request_control() {
+    local file="$1" lock="\${1}.lock" owner n tries=0
+    while ! mkdir "$lock" 2>/dev/null; do
+        owner=$(cat "$lock/pid" 2>/dev/null)
+        if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$lock" 2>/dev/null; continue; fi
+        tries=$((tries+1)); [ "$tries" -gt 200 ] && return 1
+        sleep 0.01
+    done
+    printf '%s\n' "$$" > "$lock/pid"
+    n=$(cat "$file" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    printf '%s\n' "$((n+1))" > "\${file}.tmp.$$"
+    mv "\${file}.tmp.$$" "$file"
+    rmdir "$lock" 2>/dev/null
+}
+consume_control() {
+    local file="$1" lock="\${1}.lock" owner n result=1 tries=0
+    while ! mkdir "$lock" 2>/dev/null; do
+        owner=$(cat "$lock/pid" 2>/dev/null)
+        if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$lock" 2>/dev/null; continue; fi
+        tries=$((tries+1)); [ "$tries" -gt 100 ] && return 1
+        sleep 0.01
+    done
+    printf '%s\n' "$$" > "$lock/pid"
+    n=$(cat "$file" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    if [ "$n" -gt 0 ]; then
+        n=$((n-1))
+        printf '%s\n' "$n" > "\${file}.tmp.$$"
+        mv "\${file}.tmp.$$" "$file"
+        result=0
+    fi
+    rmdir "$lock" 2>/dev/null
+    return "$result"
+}
 kill_loop() {
     [ -f "$LOOP_PID_FILE" ] || return
-    local pid=$(cat "$LOOP_PID_FILE" 2>/dev/null)
+    local pid
+    pid=$(cat "$LOOP_PID_FILE" 2>/dev/null)
     kill "$pid" 2>/dev/null
     pkill -P "$pid" 2>/dev/null
     rm -f "$LOOP_PID_FILE" "$SIG_NEXT" "$SIG_PREV" "$SIG_STOP" "$PAUSED_FILE"
 }
 
 run_loop() {
-    # Only rediscover if we don't already have a saved IP.
-    # cast_retry() will rediscover on the fly if a cast command fails.
-    if [ ! -s "$STATE_DIR/device_ip" ]; then
-        auto_detect_ip
-    fi
-    local folder="$1" start="$2"
-    ensure_cache "$folder"
+    local folder="$1" start="$2" single="\${3:-0}"
+    ensure_cache "$folder" || {
+        echo "[$(date '+%H:%M:%S')] Could not refresh song list for: $folder" >> "$STATE_DIR/loop.log"
+        set_playing 0
+        return 1
+    }
     local tsv="$CACHE_DIR/songs_$(key_of "$folder").tsv"
+    [ -s "$tsv" ] || { set_playing 0; return 0; }
     mapfile -t lines < "$tsv"
-    local is_random=0
+
+    # Shuffle exactly once, then navigate through the shuffled order.
     if [ "$start" = "random" ]; then
-        is_random=1
+        mapfile -t lines < <(printf '%s\n' "\${lines[@]}" | shuf)
         start=0
-        # Shuffle the whole list so songs don't repeat until all are played
-        mapfile -t lines < <(printf '%s\n' "${lines[@]}" | shuf)
     fi
-    local total=${#lines[@]}
-    [ "$total" -eq 0 ] && { set_playing 0; return; }
-    
+    local total=\${#lines[@]}
+    [ "$total" -eq 0 ] && { set_playing 0; return 0; }
+    [[ "$start" =~ ^[0-9]+$ ]] || start=0
+    [ "$start" -lt "$total" ] || { set_playing 0; return 0; }
+
     rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
-    local i=$start
-    
+    local i="$start"
     while [ "$i" -ge 0 ] && [ "$i" -lt "$total" ]; do
-        if [ "$is_random" -eq 1 ]; then
-            # Pick a random index for the next song
-            i=$(( RANDOM % total ))
+        if [ -f "$SIG_STOP" ]; then
+            rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
+            cast_stop; set_playing 0; return 0
         fi
-        if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; set_playing 0; return; fi
-        if [ -f "$SIG_NEXT" ]; then 
-            rm -f "$SIG_NEXT"; cast_stop; sleep 1; i=$((i+1)); continue
-        fi
-        if [ -f "$SIG_PREV" ]; then 
-            rm -f "$SIG_PREV"; cast_stop; sleep 1
-            if [ "$is_random" -eq 1 ]; then continue; else i=$((i-1)); [ "$i" -lt 0 ] && i=0; continue; fi
+        if consume_control "$SIG_NEXT"; then i=$((i+1)); continue; fi
+        if consume_control "$SIG_PREV"; then
+            i=$((i-1)); [ "$i" -lt 0 ] && i=0; continue
         fi
 
-        # Do not start another song while paused.
         while [ -f "$PAUSED_FILE" ]; do
             [ -f "$SIG_STOP" ] && break
             sleep 1
         done
+        [ -f "$SIG_STOP" ] && continue
 
-        local name=$(echo "${lines[$i]}" | cut -f1)
-        local url=$(echo "${lines[$i]}" | cut -f2)
-        
-        echo "$folder" > "$FOLDER_FILE"; echo "$i" > "$INDEX_FILE"; echo "$name" > "$FILE_FILE"
+        local entry name url
+        entry="\${lines[$i]}"
+        name=$(printf '%s' "$entry" | cut -f1)
+        url=$(printf '%s' "$entry" | cut -f2-)
+        if [ -z "$name" ] || [ -z "$url" ]; then
+            echo "[$(date '+%H:%M:%S')] Invalid playlist entry at index $i" >> "$STATE_DIR/loop.log"
+            i=$((i+1)); continue
+        fi
+
+        printf '%s\n' "$folder" > "$FOLDER_FILE"
+        printf '%s\n' "$i" > "$INDEX_FILE"
+        printf '%s\n' "$name" > "$FILE_FILE"
         set_playing 1
-        
         rm -f "$PAUSED_FILE"
-
         echo "[$(date '+%H:%M:%S')] Playing [$((i+1))/$total]: $name" >> "$STATE_DIR/loop.log"
-        cast_play "$url"
 
-        # Short startup grace period for the speaker.
-        sleep 3
+        if ! cast_play "$url"; then
+            sleep 2
+            if ! cast_play "$url"; then
+                echo "[$(date '+%H:%M:%S')] Cast load failed twice: $name" >> "$STATE_DIR/loop.log"
+                i=$((i+1)); [ "$single" = "1" ] && break
+                continue
+            fi
+        fi
 
-        # Poll more frequently to detect track completion sooner.
-        local miss=0
+        local seen_active=0 misses=0 startup_checks=0 status
         while true; do
-            # Check for skip buttons
-            if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; cast_stop; set_playing 0; return; fi
-            if [ -f "$SIG_NEXT" ]; then 
-                rm -f "$SIG_NEXT"; cast_stop; sleep 1; i=$((i+1)); break
+            if [ -f "$SIG_STOP" ]; then
+                rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
+                cast_stop; set_playing 0; return 0
             fi
-            if [ -f "$SIG_PREV" ]; then 
-                rm -f "$SIG_PREV"; cast_stop; sleep 1
-                if [ "$is_random" -eq 1 ]; then break; else i=$((i-1)); [ "$i" -lt 0 ] && i=0; break; fi
+            if consume_control "$SIG_NEXT"; then cast_stop; i=$((i+1)); break; fi
+            if consume_control "$SIG_PREV"; then
+                cast_stop; i=$((i-1)); [ "$i" -lt 0 ] && i=0; break
             fi
-            
-            # Check if it's actually playing. 
-            # We require 4 'misses' (12 seconds of silence) before skipping.
-            # This prevents skipping if the speaker buffers.
-            if is_playing; then 
-                miss=0 
+            if [ -f "$PAUSED_FILE" ]; then sleep 1; continue; fi
+
+            status="$(cast_status)"
+            if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
+                seen_active=1; misses=0; startup_checks=0
+            elif [ "$seen_active" -eq 1 ]; then
+                misses=$((misses+1))
+                if [ "$misses" -ge 6 ]; then i=$((i+1)); break; fi
             else
-                miss=$((miss+1))
-                if [ -f "$PAUSED_FILE" ]; then
-                    miss=0
-                    sleep 1
-                    continue
-                fi
-                if [ "$miss" -ge 4 ]; then 
-                    i=$((i+1)); break
+                startup_checks=$((startup_checks+1))
+                if [ "$startup_checks" -ge 15 ]; then
+                    if cast_play "$url"; then startup_checks=0
+                    else
+                        echo "[$(date '+%H:%M:%S')] Track never became active: $name" >> "$STATE_DIR/loop.log"
+                        i=$((i+1)); break
+                    fi
                 fi
             fi
-            sleep 1
+            sleep 2
         done
+        [ "$single" = "1" ] && break
     done
-    
-    # Queue check — folders first, then individual songs
-    qfile="$STATE_DIR/queue.txt"
+
+    local qfile="$STATE_DIR/queue.txt"
     if [ -f "$qfile" ]; then
         sed -i '1d' "$qfile"
         if [ -s "$qfile" ]; then
-            local next_folder=$(head -1 "$qfile")
-            if [ -n "$next_folder" ]; then
-                run_loop "$next_folder" 0
-                return
-            fi
+            local next_folder
+            next_folder=$(head -1 "$qfile")
+            if [ -n "$next_folder" ]; then run_loop "$next_folder" 0; return; fi
         fi
     fi
-    # Individual song queue: "folder<TAB>index"
-    qsfile="$STATE_DIR/queue_songs.txt"
-    if [ -f "$qsfile" ] && [ -s "$qsfile" ]; then
-        local entry=$(head -1 "$qsfile")
+
+    local qsfile="$STATE_DIR/queue_songs.txt"
+    if [ -s "$qsfile" ]; then
+        local queued entry_folder entry_index
+        queued=$(head -1 "$qsfile")
         sed -i '1d' "$qsfile"
-        local qfolder=$(printf '%s' "$entry" | cut -f1)
-        local qidx=$(printf '%s' "$entry" | cut -f2)
-        if [ -n "$qfolder" ] && [ -n "$qidx" ]; then
-            run_loop "$qfolder" "$qidx"
+        entry_folder=$(printf '%s' "$queued" | cut -f1)
+        entry_index=$(printf '%s' "$queued" | cut -f2)
+        if [ -n "$entry_folder" ] && [[ "$entry_index" =~ ^[0-9]+$ ]]; then
+            run_loop "$entry_folder" "$entry_index" 1
             return
         fi
     fi
     set_playing 0
 }
-
 case "$1" in
     folders)     cmd_folders "$2" ;;
     songs)       cmd_songs "$2" "$3" ;;
@@ -392,8 +441,8 @@ case "$1" in
             run_loop "$fld" 0
         done < "$2"
         ;;
-    next)        touch "$SIG_NEXT"; echo "next requested" ;;
-    prev)        touch "$SIG_PREV"; echo "prev requested" ;;
+    next)        request_control "$SIG_NEXT"; echo "next requested" ;;
+    prev)        request_control "$SIG_PREV"; echo "prev requested" ;;
     pause)
         cast_pause
         set_playing 0
@@ -416,7 +465,7 @@ case "$1" in
     setip)       set_device_ip "$2" ;;
     getip)       get_device_ip ;;
     duration)    cmd_duration "$2" ;;
-    clear-queue) rm -f "$STATE_DIR/queue.txt" ;;
+    clear-queue) rm -f "$STATE_DIR/queue.txt" "$STATE_DIR/queue_songs.txt" ;;
     battery)     cmd_battery ;;
     status)
         echo "folder: $(cat "$FOLDER_FILE")"
