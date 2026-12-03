@@ -460,13 +460,11 @@ run_loop() {
     done
 
     local qfile="$STATE_DIR/queue.txt"
-    if [ -f "$qfile" ]; then
+    if [ -s "$qfile" ]; then
+        local next_folder
+        next_folder=$(head -1 "$qfile")
         sed -i '1d' "$qfile"
-        if [ -s "$qfile" ]; then
-            local next_folder
-            next_folder=$(head -1 "$qfile")
-            if [ -n "$next_folder" ]; then run_loop "$next_folder" 0; return; fi
-        fi
+        if [ -n "$next_folder" ]; then run_loop "$next_folder" 0; return; fi
     fi
 
     local qsfile="$STATE_DIR/queue_songs.txt"
@@ -491,12 +489,12 @@ case "$1" in
     search)      cmd_search "$2" ;;
     play-one)    
         kill_loop
-        echo "$2" > "$STATE_DIR/queue.txt"
+        : > "$STATE_DIR/queue.txt"
         setsid bash "$0" _run "$2" "$3" >/dev/null 2>&1 < /dev/null & echo $! > "$LOOP_PID_FILE" 
         ;;
     play-folder) 
         kill_loop
-        echo "$2" > "$STATE_DIR/queue.txt"
+        : > "$STATE_DIR/queue.txt"
         setsid bash "$0" _run "$2" 0 >/dev/null 2>&1 < /dev/null & echo $! > "$LOOP_PID_FILE" 
         ;;
     _run)        run_loop "$2" "$3" ;;
