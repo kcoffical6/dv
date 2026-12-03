@@ -180,8 +180,13 @@ ensure_cache() {
     local folder="$1" force="$2"
     local out="$CACHE_DIR/songs_$(key_of "$folder").tsv"
     if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt $CACHE_TTL ]; then
-        build_cache "$folder"
+        if ! build_cache "$folder"; then
+            # If the network is down, keep using the last complete cache.
+            [ -s "$out" ] && return 0
+            return 1
+        fi
     fi
+    return 0
 }
 
 cmd_folders() {
