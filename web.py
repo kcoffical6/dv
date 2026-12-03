@@ -258,7 +258,7 @@ class H(BaseHTTPRequestHandler):
                 return self._json({'msg': 'Playing all folders shuffled', 'count': len(all_urls)})
 
             if p == '/api/clear-queue':
-                for name in ('queue.txt', 'queue_songs.txt'):
+                for name in ('queue.txt', 'queue_songs.txt', 'day_queue.txt'):
                     path = os.path.expanduser("~/.player/" + name)
                     if os.path.exists(path):
                         os.remove(path)
@@ -331,21 +331,37 @@ class H(BaseHTTPRequestHandler):
                 qfile = os.path.expanduser("~/.player/queue.txt")
                 qsfile = os.path.expanduser("~/.player/queue_songs.txt")
                 queued = []
+                folder_items = []
                 if os.path.exists(qfile):
                     with open(qfile, encoding="utf-8") as f:
-                        queued.extend(["Folder: " + line.strip() for line in f if line.strip()])
+                        folder_items = [line.strip() for line in f if line.strip()]
+                # The first folder entry is a playback sentinel, not a queued item.
+                playing_file = os.path.expanduser("~/.player/playing")
+                paused_file = os.path.expanduser("~/.player/paused")
+                current_file = os.path.expanduser("~/.player/current_folder")
+                try:
+                    active = (open(playing_file).read().strip() == "1") or os.path.exists(paused_file)
+                    current = open(current_file, encoding="utf-8").read().strip()
+                    if active and folder_items and folder_items[0] == current:
+                        folder_items = folder_items[1:]
+                except Exception:
+                    pass
+                queued.extend(["Folder: " + folder for folder in folder_items])
                 if os.path.exists(qsfile):
                     with open(qsfile, encoding="utf-8") as f:
                         entries = [line.rstrip("\n").split("\t", 1) for line in f if line.strip()]
-                    for folder, idx in entries:
+                    for parts in entries:
+                        if len(parts) != 2:
+                            continue
+                        folder, idx = parts
                         try:
                             names = [x for x in run_out(['songs', folder], 20).splitlines() if x]
-                            label = names[int(idx)] if int(idx) < len(names) else "Unknown song"
+                            song_index = int(idx)
+                            label = names[song_index] if 0 <= song_index < len(names) else "Unknown song"
                         except Exception:
                             label = "Unknown song"
                         queued.append(f"Song: {label} — {folder}")
                 return self._json({'queue': queued})
-
             if p == '/api/schedule':
                 return self._json(_read_schedule())
 
