@@ -113,7 +113,7 @@ PYCAST
 # Do not send commands to a fabricated/default address. If the saved address
 # is stale, rediscover by MAC and retry once.
 cast_retry() {
-    local rc limit=10
+    local rc limit=10 old_ip refreshed_ip
     # Status polling must never block the playback loop for a long time:
     # the loop checks Next/Previous immediately after each status response.
     [ "$1" = "status" ] && limit=4
@@ -132,14 +132,33 @@ cast_retry() {
     rc=$?
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
         player_log "CAST TIMEOUT: command='$*' after ${limit}s (IP $DEVICE_IP)"
+        # A load/volume timeout can happen after the router changes the
+        # speaker's DHCP address. Refresh from its stable MAC and retry only
+        # when the address actually changed; never waste another 10s retrying
+        # the same unreachable address. Keep status polling fast for controls.
+        if [ "$1" = "status" ]; then
+            return "$rc"
+        fi
+        old_ip="$DEVICE_IP"
+        refreshed_ip="$(find_google_home_ip_by_mac 2>/dev/null)" || refreshed_ip=""
+        if [ -n "$refreshed_ip" ] && [ "$refreshed_ip" != "$old_ip" ]; then
+            save_device_ip "$refreshed_ip"
+            player_log "CAST RECOVERY: Google Home IP changed from $old_ip to $DEVICE_IP; retrying command"
+            if command -v timeout >/dev/null 2>&1; then
+                timeout -k 1 "$limit" "$GC" -a "$DEVICE_IP" "$@"
+            else
+                "$GC" -a "$DEVICE_IP" "$@"
+            fi
+            rc=$?
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+                player_log "CAST TIMEOUT: retry command='$*' after ${limit}s (IP $DEVICE_IP)"
+            elif [ "$rc" -ne 0 ]; then
+                player_log "CAST ERROR: retry command='$*' exit=$rc (IP $DEVICE_IP)"
+            fi
+        fi
+        return "$rc"
     elif [ "$rc" -ne 0 ]; then
         player_log "CAST ERROR: command='$*' exit=$rc (IP $DEVICE_IP)"
-    fi
-
-    # A timed-out status query is not a stale-IP signal. Do not spend another
-    # timeout window rediscovering/retrying; let the loop process controls.
-    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-        return "$rc"
     fi
 
     if [ "$rc" -ne 0 ] && discover_cast_ip; then
