@@ -108,7 +108,7 @@ def _scheduled_playback_loop():
                     single = "1" if rule.get("single") else "0"
                     log("SCHEDULE TRIGGER: " + folder + " at " + clock + " IST — interrupting current playback")
                     try:
-                        _spawn(["_run", folder, index, single])
+                        _spawn(["_run", folder, index, single], clear_queues=True)
                     except Exception as exc:
                         log(f"SCHEDULE START FAILED: {type(exc).__name__}: {exc}")
         except Exception as exc:
@@ -178,7 +178,7 @@ def run_sync(args, timeout=15):
 
 def run_out(args, timeout=15): return run_sync(args, timeout)[1]
 
-def _spawn(args):
+def _spawn(args, clear_queues=False):
     # Serialize starts and invalidate controls queued for the previous playlist.
     global control_generation
     with spawn_lock, control_lock:
@@ -200,6 +200,11 @@ def _spawn(args):
         subprocess.run(["bash", PLAY, "stop"], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=8, env=ENV,
                        cwd=os.path.expanduser("~"))
+        if clear_queues:
+            for queue_name in ("queue.txt", "queue_songs.txt", "day_queue.txt"):
+                queue_path = os.path.expanduser("~/.player/" + queue_name)
+                try: os.remove(queue_path)
+                except FileNotFoundError: pass
         time.sleep(0.5)
         log_path = os.path.expanduser("~/.player/loop.log")
         with open(log_path, "ab") as logf:
