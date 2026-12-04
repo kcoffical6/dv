@@ -35,6 +35,48 @@ ENV = {**os.environ, "PATH": "/data/data/com.termux/files/usr/bin:" + os.path.ex
 
 def log(msg): print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
+# Mirror the playback loop log into this same terminal while web.py is running.
+PLAYER_LOG = os.path.expanduser("~/.player/loop.log")
+
+def tail_player_log():
+    last_inode = None
+    stream = None
+    try:
+        while True:
+            try:
+                if not os.path.exists(PLAYER_LOG):
+                    time.sleep(0.5)
+                    continue
+                stat = os.stat(PLAYER_LOG)
+                if stream is None or stat.st_ino != last_inode or stat.st_size < stream.tell():
+                    if stream:
+                        stream.close()
+                    stream = open(PLAYER_LOG, "r", encoding="utf-8", errors="replace")
+                    last_inode = stat.st_ino
+                    # Show a small recent history, then follow new lines.
+                    stream.seek(0, os.SEEK_END)
+                    end = stream.tell()
+                    start = max(0, end - 12000)
+                    stream.seek(start)
+                    if start:
+                        stream.readline()
+                    recent = stream.readlines()
+                    for line in recent[-25:]:
+                        print(f"[PLAYBACK] {line.rstrip()}", flush=True)
+                    stream.seek(0, os.SEEK_END)
+                line = stream.readline()
+                if line:
+                    print(f"[PLAYBACK] {line.rstrip()}", flush=True)
+                else:
+                    time.sleep(0.25)
+            except Exception as exc:
+                log(f"LOG READER WARNING: {type(exc).__name__}: {exc}")
+                time.sleep(1)
+    finally:
+        if stream:
+            stream.close()
+
+
 def run_sync(args, timeout=15):
     try:
         r = subprocess.run(["bash", PLAY] + args, capture_output=True, text=True, timeout=timeout, env=ENV, cwd=os.path.expanduser("~"))
@@ -112,7 +154,10 @@ def control_worker():
                 command_timeout = 13 if args and args[0] == "setvol" else 15
                 ok, out, err = run_sync(args, timeout=command_timeout)
                 if not ok:
-                    log(f"Control failed: {args[0]}: {err or out}")
+                    log(f"CONTROL FAILED: {args[0]}: {(err or out).strip()}")
+                else:
+                    detail = (out or "").strip()
+                    log(f"CONTROL OK: {args[0]}" + (f" — {detail}" if detail else ""))
                 if result_queue is not None:
                     result_queue.put((ok, out, err))
         finally:
@@ -328,6 +373,7 @@ class H(BaseHTTPRequestHandler):
                 
             if p in ('/api/setvol','/api/next','/api/prev','/api/pause','/api/resume','/api/stop'):
                 cmd = p.split('/')[-1]
+                log(f"WEB REQUEST: {cmd.upper()}" + (f" value={form.get('value',[''])[0]}" if cmd == 'setvol' else ""))
                 if cmd == 'setvol':
                     raw_value = form.get('value', [''])[0]
                     try:
@@ -508,7 +554,10 @@ def _shutdown(s, f):
 
 if __name__ == '__main__':
     signal.signal(signal.SIGINT, _shutdown); signal.signal(signal.SIGTERM, _shutdown)
-    print(f"🕉️ Server running on port {PORT}")
+    print(f"🕉️ Server running on port {PORT}", flush=True)
+    print(f"📡 Live playback log: {PLAYER_LOG}", flush=True)
+    threading.Thread(target=tail_player_log, daemon=True, name="player-log-tail").start()
+    log("WEB SERVER READY — web requests and playback logs will appear here")
     try: ThreadingHTTPServer(('0.0.0.0', PORT), H).serve_forever()
     except KeyboardInterrupt: _shutdown(None, None)
 
