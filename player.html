@@ -983,7 +983,7 @@ async function openTimedSchedule(){
   await loadRuleFolders();
 }
 function switchView(v){
-  if((v === 'folders' || v === 'timed') && !ADMIN_TOKEN){ promptAdmin(); return; }
+  if(v === 'timed' && !ADMIN_TOKEN){ promptAdmin(); return; }
   CURRENT_VIEW = v;
   sessionStorage.setItem('view', v);
   document.getElementById('view-days').classList.toggle('active', v==='days');
