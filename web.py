@@ -29,7 +29,7 @@ def _load_admin_password():
     password = secrets.token_urlsafe(18)
     fd = os.open(ADMIN_PASSWORD_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(password + "\\n")
+        f.write(password + "\n")
     return password, True
 
 ADMIN_PASS, ADMIN_PASSWORD_CREATED = _load_admin_password()
