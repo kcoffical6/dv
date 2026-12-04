@@ -86,7 +86,7 @@ body::before{content:'';position:fixed;top:0;left:0;right:0;height:400px;backgro
 .ip-sub{font-size:13px;color:var(--text-dim);margin-bottom:20px;}
 .ip-actions{display:flex;gap:8px;}
 .ip-actions button{flex:1;border:0;padding:12px;border-radius:10px;font-weight:600;font-size:14px;cursor:pointer;}
-.toast{position:fixed;top:80px;left:50%;transform:translateX(-50%);background:var(--surface-3);border:1px solid var(--border-hi);padding:12px 20px;border-radius:12px;font-weight:600;opacity:0;transition:all .3s;pointer-events:none;z-index:999;}
+.toast{position:fixed;top:80px;left:50%;transform:translateX(-50%);background:var(--surface-3);border:1px solid var(--border-hi);padding:12px 20px;border-radius:12px;font-weight:600;opacity:0;transition:all .3s;pointer-events:none;z-index:999;max-width:calc(100vw - 32px);white-space:normal;overflow-wrap:anywhere;text-align:center;}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 
 .progress-bar-container{ display: none; width: 100%; height: 6px; background: var(--surface-3); border-radius: 3px; margin-bottom: 8px; cursor: pointer; position: relative; }
@@ -262,20 +262,29 @@ let VOL_OPTIMISTIC_TS = 0;
 const VOL_PRESETS = [0,20,40,50,60,80,100];
 let currentVol = parseInt(localStorage.getItem('lastVol') || '60');
 
-function setVolPreset(v){
+async function setVolPreset(v){
+  const previous = currentVol;
   currentVol = v;
   VOL_OPTIMISTIC = v;
   VOL_OPTIMISTIC_TS = Date.now();
-  localStorage.setItem('lastVol', v);
-  if(v > 0) localStorage.setItem('lastVolBeforeMute', v);
   paintVolButtons(v, true);
   if(MODE === 'phone'){
     const a = $('#audio'); if(a) a.volume = v/100;
+    localStorage.setItem('lastVol', v);
+    if(v > 0) localStorage.setItem('lastVolBeforeMute', v);
     return;
   }
-  fetch('/api/setvol', {method:'POST',
-    headers:{'Content-Type':'application/x-www-form-urlencoded'},
-    body:'value='+v}).catch(()=>{});
+  const result = await post('/api/setvol', 'value='+encodeURIComponent(v));
+  if(result && result.error){
+    currentVol = previous;
+    paintVolButtons(VOL_PRESETS.reduce((a,b)=>Math.abs(b-previous)<Math.abs(a-previous)?b:a));
+    return;
+  }
+  currentVol = Number.isFinite(Number(result.volume)) ? Number(result.volume) : v;
+  localStorage.setItem('lastVol', currentVol);
+  if(currentVol > 0) localStorage.setItem('lastVolBeforeMute', currentVol);
+  setVolumeUI(currentVol);
+  toast('Google Home volume: '+currentVol+'%');
 }
 
 function setVolumeUI(v){
@@ -370,16 +379,49 @@ async function saveIP(){
 }
 
 // --- HELPERS ---
-async function post(url, body){
-  try{ const r = await fetch(url, {method:'POST', headers:body?{'Content-Type':'application/x-www-form-urlencoded'}:{}, body}); return await r.json(); }catch(e){ return {}; }
+async function readApiResponse(response, url){
+  const raw = await response.text();
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; }
+  catch(e) { data = {error: raw.trim().slice(0, 240)}; }
+  if(!response.ok || data.error || data.ok === false){
+    const detail = data.error || data.msg || data.message || data.detail || raw.trim().slice(0, 240);
+    throw new Error(detail || ('HTTP '+response.status+' '+response.statusText));
+  }
+  return data;
 }
-async function get(url){
-  try{ const r = await fetch(url); return await r.json(); }catch(e){ return []; }
+function requestErrorMessage(error, url){
+  const message = error && error.message ? error.message : String(error || 'Unknown error');
+  if(error instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(message)){
+    return 'Cannot reach player server for '+url+'. Check that web.py is running and your phone/tunnel connection is online.';
+  }
+  return message;
+}
+async function post(url, body){
+  try{
+    const response = await fetch(url, {method:'POST', headers:body?{'Content-Type':'application/x-www-form-urlencoded'}:{}, body});
+    return await readApiResponse(response, url);
+  }catch(e){
+    const message = requestErrorMessage(e, url);
+    toast(message, true);
+    return {error: message};
+  }
+}
+async function get(url, quiet=false){
+  try{
+    const response = await fetch(url);
+    return await readApiResponse(response, url);
+  }catch(e){
+    const message = requestErrorMessage(e, url);
+    if(!quiet) toast(message, true);
+    const path = url.split('?')[0];
+    return ['/api/status','/api/queue-status','/api/getip','/api/battery','/api/schedule'].includes(path) ? {error:message} : [];
+  }
 }
 let toastTimer;
 function toast(msg, err){
-  const el = $('#toast'); el.textContent = msg; el.classList.toggle('err', !!err); el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+  const el = $('#toast'); el.textContent = String(msg); el.classList.toggle('err', !!err); el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), err ? 5000 : 2500);
 }
 
 // --- PLAYBACK LOGIC ---
@@ -462,19 +504,19 @@ async function act(a){
     if(a === 'next') return nextLocal();
     if(a === 'prev') return prevLocal();
   }
-  await post('/api/'+a);
-  toast(a);
+  const result = await post('/api/'+a);
+  if(!result.error) toast(a);
 }
 async function togglePlayPause(){
   if(MODE === 'phone'){
     const a = $('#audio'); if(!a.src) return; a.paused ? a.play() : a.pause(); return;
   }
   const j = await get('/api/status');
-  if(j.playing === '1') { await post('/api/pause'); $('#pp-btn').textContent = '▶'; }
+  if(j.error) return;
+  if(j.playing === '1') { const result = await post('/api/pause'); if(!result.error) $('#pp-btn').textContent = '▶'; }
   else {
-    await post('/api/resume');
-    setTimeout(() => { if(MODE !== 'phone') 
-loadStatus(); }, 400);
+    const result = await post('/api/resume');
+    if(!result.error) setTimeout(() => { if(MODE !== 'phone') loadStatus(); }, 400);
   }
 }
 
@@ -514,7 +556,8 @@ function refreshHighlight(force){ if(MODE === 'phone') applyPlayingHighlight(CUR
 async function loadStatus(forceScroll = false){
   if(MODE === 'phone') return;
   try{
-    const j = await get('/api/status');
+    const j = await get('/api/status', true);
+    if(j.error) return;
     if(j.playing === '1'){
       updateNowPlaying(j.file, j.folder, true);
       applyPlayingHighlight(j.folder, j.index, forceScroll);
@@ -525,7 +568,6 @@ async function loadStatus(forceScroll = false){
       const switching = (Date.now() - LAST_PLAY_REQUEST) < 12000;
       if(!switching) updateNowPlaying(null, null, false);
     }
-    if(j.volume) setVolumeUI(parseInt(j.volume));
   }catch(e){}
 }
 
@@ -670,9 +712,20 @@ async function queueSong(fEnc, idx){
   else toast('Song queued');
 }
 
+async function syncSpeakerVolume(){
+  const result = await get('/api/volume', true);
+  if(result && typeof result.volume === 'number'){
+    currentVol = result.volume;
+    localStorage.setItem('lastVol', currentVol);
+    if(currentVol > 0) localStorage.setItem('lastVolBeforeMute', currentVol);
+    setVolumeUI(currentVol);
+  }
+}
+
 // --- INIT ---
 
 loadFolders();
+if(MODE !== 'phone') syncSpeakerVolume();
 $('#q').addEventListener('input', () => {
   const value = $('#q').value;
   $('#clr').classList.toggle('show', !!value);
@@ -787,17 +840,14 @@ async function dayPlayFolder(day, folder){
   document.getElementById('pp-btn').textContent = '\u23F3';
   
   try {
-    const res = await fetch('/api/random', {method:'POST',
-      headers:{'Content-Type':'application/x-www-form-urlencoded'},
-      body:'folder='+encodeURIComponent(folder)});
-    const data = await res.json();
-    if(data.error) { toast(data.error, true); return; }
+    const data = await post('/api/random', 'folder='+encodeURIComponent(folder));
+    if(data.error) return;
     
     PLAYING_DAY = day; 
     PLAYING_DAY_FOLDER = folder;
     setTimeout(()=>{ loadStatus(); renderDays(); }, 1500);
   } catch(e) {
-    toast('Network Error', true);
+    toast(requestErrorMessage(e, '/api/random'), true);
   }
 }
 
@@ -822,16 +872,13 @@ async function dayPlayAll(dayKey){
   document.getElementById('pp-btn').textContent = '\u23F3';
   
   try {
-    const res = await fetch('/api/day-play-all', {method:'POST',
-      headers:{'Content-Type':'application/x-www-form-urlencoded'},
-      body:'day='+dayKey});
-    const data = await res.json();
-    if(data.error) { toast(data.error, true); return; }
+    const data = await post('/api/day-play-all', 'day='+encodeURIComponent(dayKey));
+    if(data.error) return;
     
     PLAYING_DAY = dayKey;
     setTimeout(()=>{ loadStatus(); renderDays(); }, 1500);
   } catch(e) {
-    toast('Network Error', true);
+    toast(requestErrorMessage(e, '/api/day-play-all'), true);
   }
 }
 
