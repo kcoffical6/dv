@@ -329,7 +329,20 @@ cmd_duration() {
 set_playing() { echo "$1" > "$PLAYING_FILE"; }
 get_playing() { cat "$PLAYING_FILE" 2>/dev/null || echo "0"; }
 get_volume()  { cat "$VOLUME_FILE" 2>/dev/null || echo "60"; }
-set_volume()  { echo "$1" > "$VOLUME_FILE"; cast_vol "$1"; }
+set_volume() {
+    local value="$1"
+    if ! [[ "$value" =~ ^[0-9]+$ ]] || [ "$value" -lt 0 ] || [ "$value" -gt 100 ]; then
+        echo "ERROR: volume must be a whole number from 0 to 100" >&2
+        return 2
+    fi
+    if cast_vol "$value"; then
+        printf '%s\n' "$value" > "$VOLUME_FILE"
+        echo "Volume set to ${value}%"
+    else
+        echo "ERROR: Google Home volume update failed; saved volume was not changed" >&2
+        return 1
+    fi
+}
 
 # Count navigation presses instead of touch flags, which collapse rapid taps.
 request_control() {
@@ -586,6 +599,7 @@ case "$1" in
     stop)        cast_stop; set_playing 0; touch "$SIG_STOP" ;;
     queue)       cat "$STATE_DIR/queue.txt" 2>/dev/null || echo "" ;;
     setvol)      set_volume "$2" ;;
+    getvol)      cast_retry volume ;;
     setip)       set_device_ip "$2" ;;
     getip)       get_device_ip ;;
     duration)    cmd_duration "$2" ;;
