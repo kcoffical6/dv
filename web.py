@@ -7,7 +7,32 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PLAY = os.path.join(BASE_DIR, "play.sh")
 PORT = 47820
 HTML_PATH = os.path.join(BASE_DIR, "player.html")
-ADMIN_PASS = "changeme"  # <-- CHANGE THIS
+ADMIN_PASSWORD_PATH = os.path.expanduser("~/.player/admin_password")
+
+def _load_admin_password():
+    # An environment override is useful for managed deployments. Otherwise keep
+    # a random password in the private player state directory across restarts.
+    override = os.environ.get("PLAYER_ADMIN_PASSWORD", "").strip()
+    if override:
+        return override, False
+    os.makedirs(os.path.dirname(ADMIN_PASSWORD_PATH), exist_ok=True)
+    try:
+        with open(ADMIN_PASSWORD_PATH, "r", encoding="utf-8") as f:
+            saved = f.read().strip()
+        if saved:
+            try: os.chmod(ADMIN_PASSWORD_PATH, 0o600)
+            except OSError: pass
+            return saved, False
+    except FileNotFoundError:
+        pass
+    import secrets
+    password = secrets.token_urlsafe(18)
+    fd = os.open(ADMIN_PASSWORD_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(password + "\\n")
+    return password, True
+
+ADMIN_PASS, ADMIN_PASSWORD_CREATED = _load_admin_password()
 SCHEDULE_PATH = os.path.expanduser("~/.player/schedule.json")
 ADMIN_TOKENS = set()  # in-memory valid session tokens
 spawn_lock = threading.Lock()
@@ -210,6 +235,10 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             p = urlparse(self.path).path
+            # Every POST except login requires a valid session. This protects
+            # playback, queue, speaker settings and schedule mutations.
+            if p != '/api/admin/login' and not _is_admin(self):
+                return self._json({'ok': False, 'error': 'Admin authentication required'}, 401)
             form = parse_qs(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode())
             
             if p == '/api/setip':
@@ -402,7 +431,11 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             u = urlparse(self.path); p = u.path; q = parse_qs(u.query)
-            
+
+            # Legacy GET setter is also protected in case an older client uses it.
+            if p == '/api/setip' and not _is_admin(self):
+                return self._json({'ok': False, 'error': 'Admin authentication required'}, 401)
+
             if p.startswith('/4/songs') or p.startswith('/songs'): return self.proxy_rclone()
             
             if p == '/': return self._html(open(HTML_PATH).read().replace("__WORKER_URL__", WORKER_URL))
@@ -555,6 +588,11 @@ def _shutdown(s, f):
 if __name__ == '__main__':
     signal.signal(signal.SIGINT, _shutdown); signal.signal(signal.SIGTERM, _shutdown)
     print(f"🕉️ Server running on port {PORT}", flush=True)
+    if ADMIN_PASSWORD_CREATED:
+        print("🔐 First-run admin password (save it now): " + ADMIN_PASS, flush=True)
+        print("   It is stored privately at ~/.player/admin_password", flush=True)
+    elif os.environ.get("PLAYER_ADMIN_PASSWORD"):
+        print("🔐 Admin password loaded from PLAYER_ADMIN_PASSWORD", flush=True)
     print(f"📡 Live playback log: {PLAYER_LOG}", flush=True)
     threading.Thread(target=tail_player_log, daemon=True, name="player-log-tail").start()
     log("WEB SERVER READY — web requests and playback logs will appear here")
