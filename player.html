@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0a0e14">
-<title>Devotional Player</title>
+<title>Hall Music Player</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0a0e14;--surface:#131820;--surface-2:#1a2029;--surface-3:#232a35;--border:#1f2731;--border-hi:#2d3743;--text:#e8eef5;--text-dim:#8b95a5;--text-mute:#5a6472;--accent:#22d67e;--accent-dim:#16874f;--accent-glow:rgba(34,214,126,0.15);--purple:#8b6eff;--purple-dim:#5c4ab0;--red:#ef4444;--radius:14px;--radius-sm:10px;}
@@ -141,6 +141,73 @@ html, body { width: 100%; max-width: 100vw; overflow-x: hidden; }
   padding: 15px 30px; border-radius: 30px; border: none; box-shadow: 0 4px 15px rgba(0,0,0,0.5);
   display: none; z-index: 1000; cursor: pointer;
 }
+</style>
+<style id="premium-player-refresh">
+:root{
+  --bg:#080b12;--surface:#111722;--surface-2:#182131;--surface-3:#222d40;
+  --border:rgba(160,178,205,.13);--border-hi:rgba(160,178,205,.25);
+  --text:#f4f7fc;--text-dim:#a4b0c2;--text-mute:#718096;
+  --accent:#55e6a5;--accent-dim:#239d70;--accent-glow:rgba(85,230,165,.17);
+  --purple:#a78bfa;--purple-dim:#7056c8;--red:#fb7185;--radius:18px;--radius-sm:12px;
+}
+body{
+  background:
+    radial-gradient(ellipse at 12% -8%,rgba(88,101,242,.16),transparent 36%),
+    radial-gradient(ellipse at 88% 4%,rgba(42,205,148,.10),transparent 32%),
+    var(--bg);
+  letter-spacing:.01em;
+}
+body::before{height:480px;background:radial-gradient(ellipse at top,rgba(85,230,165,.07),transparent 68%);}
+.topbar{
+  background:rgba(8,11,18,.82);border-bottom-color:rgba(170,190,220,.12);
+  box-shadow:0 10px 35px rgba(0,0,0,.18);
+}
+.topbar-inner::before{
+  content:"HALL MUSIC";display:block;white-space:nowrap;margin-right:8px;
+  color:var(--text);font-size:12px;font-weight:800;letter-spacing:.16em;
+}
+.mode-switch{background:rgba(255,255,255,.045);border:1px solid var(--border);border-radius:13px;padding:3px;}
+.mode-switch button{border-radius:10px;transition:background .2s ease,color .2s ease,transform .2s ease;}
+.mode-switch button.active{box-shadow:0 4px 16px rgba(0,0,0,.22);}
+.container{max-width:980px;padding-left:18px;padding-right:18px;}
+.search-wrap{background:rgba(255,255,255,.045);border:1px solid var(--border-hi);border-radius:15px;overflow:hidden;}
+.search-input{background:transparent;}
+.folder,.day-card{
+  background:linear-gradient(145deg,rgba(24,33,49,.96),rgba(15,21,32,.96));
+  border:1px solid var(--border);border-radius:18px;
+  box-shadow:0 8px 26px rgba(0,0,0,.12);transition:border-color .2s ease,transform .2s ease,box-shadow .2s ease;
+}
+.folder:active,.day-card:active{transform:scale(.995);}
+.folder:hover,.day-card:hover{border-color:var(--border-hi);}
+.folder-icon,.day-icon{background:linear-gradient(145deg,#26354a,#1b2638);border:1px solid rgba(255,255,255,.06);border-radius:14px;}
+.folder-actions .fa-btn,.day-play-all,.icon-btn,.ctrl,.vol-btn{
+  transition:transform .16s ease,filter .16s ease,background .16s ease;
+}
+.folder-actions .fa-btn:active,.day-play-all:active,.icon-btn:active,.ctrl:active,.vol-btn:active{transform:scale(.94);}
+.player{
+  background:linear-gradient(155deg,rgba(25,36,53,.98),rgba(12,17,27,.98));
+  border:1px solid var(--border-hi);border-radius:24px;
+  box-shadow:0 18px 55px rgba(0,0,0,.32),inset 0 1px rgba(255,255,255,.04);
+  overflow:hidden;
+}
+.now-playing{padding:20px 18px;}
+.np-art{
+  border:1px solid rgba(255,255,255,.1);
+  box-shadow:0 12px 30px rgba(0,0,0,.28);
+}
+.ctrl.main{box-shadow:0 7px 24px var(--accent-glow);}
+.progress-bar-container{background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden;}
+.progress-bar-fill{border-radius:99px;}
+.ip-box{background:linear-gradient(145deg,#1b2638,#101722);border:1px solid var(--border-hi);border-radius:22px;box-shadow:0 25px 80px rgba(0,0,0,.5);}
+.toast{backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--border-hi);box-shadow:0 12px 35px rgba(0,0,0,.3);}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
+@media(max-width:520px){
+  .topbar-inner::before{font-size:10px;letter-spacing:.1em;margin-right:2px;}
+  .topbar-inner{gap:6px;}
+  .container{padding-left:12px;padding-right:12px;}
+  .now-playing{padding:16px 14px;}
+}
+@media(max-width:390px){.topbar-inner::before{display:none;}}
 </style>
 </head><body>
 
@@ -397,14 +464,44 @@ function requestErrorMessage(error, url){
   }
   return message;
 }
+async function requestAdminToken(force=false){
+  if(ADMIN_TOKEN && !force) return ADMIN_TOKEN;
+  const password = prompt('Enter player admin password to control playback:');
+  if(!password) return '';
+  const response = await fetch('/api/admin/login', {
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'password='+encodeURIComponent(password)
+  });
+  let data={};
+  try{ data=await response.json(); }catch(e){}
+  if(!response.ok || !data.ok || !data.token){
+    throw new Error(data.error || 'Incorrect admin password');
+  }
+  ADMIN_TOKEN=data.token;
+  sessionStorage.setItem('admin_token', ADMIN_TOKEN);
+  return ADMIN_TOKEN;
+}
 async function post(url, body){
   try{
-    const response = await fetch(url, {method:'POST', headers:body?{'Content-Type':'application/x-www-form-urlencoded'}:{}, body});
-    return await readApiResponse(response, url);
+    let token=await requestAdminToken();
+    if(!token) return {error:'Admin login cancelled'};
+    const headers={'X-Admin-Token':token};
+    if(body) headers['Content-Type']='application/x-www-form-urlencoded';
+    let response=await fetch(url,{method:'POST',headers,body});
+    if(response.status===401){
+      ADMIN_TOKEN='';
+      sessionStorage.removeItem('admin_token');
+      token=await requestAdminToken(true);
+      if(!token) return {error:'Admin login cancelled'};
+      headers['X-Admin-Token']=token;
+      response=await fetch(url,{method:'POST',headers,body});
+    }
+    return await readApiResponse(response,url);
   }catch(e){
-    const message = requestErrorMessage(e, url);
-    toast(message, true);
-    return {error: message};
+    const message=requestErrorMessage(e,url);
+    toast(message,true);
+    return {error:message};
   }
 }
 async function get(url, quiet=false){
@@ -787,21 +884,11 @@ async function loadSchedule(){
   try{ SCHEDULE = await get('/api/schedule'); }catch(e){}
 }
 
-function promptAdmin(){
-  if(ADMIN_TOKEN){ switchView('folders'); return; }
-  const pw = prompt('Admin password:');
-  if(!pw) return;
-  fetch('/api/admin/login', {method:'POST',
-    headers:{'Content-Type':'application/x-www-form-urlencoded'},
-    body:'password='+encodeURIComponent(pw)})
-  .then(r=>r.json()).then(j=>{
-    if(j.ok){
-      ADMIN_TOKEN = j.token;
-      sessionStorage.setItem('admin_token', ADMIN_TOKEN);
-      switchView('folders');
-      toast('Admin unlocked');
-    } else toast('Wrong password', true);
-  }).catch(()=>toast('Login failed', true));
+async function promptAdmin(){
+  try{
+    const token=await requestAdminToken();
+    if(token){ switchView('folders'); toast('Admin unlocked'); }
+  }catch(e){ toast(e.message || 'Login failed',true); }
 }
 
 function switchView(v){
