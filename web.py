@@ -1,7 +1,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import subprocess, json, urllib.request, urllib.parse
-import sys, os, time, http.client, signal, threading
+import sys, os, time, http.client, signal, threading, datetime, re
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PLAY = os.path.join(BASE_DIR, "play.sh")
@@ -47,8 +47,73 @@ def _read_schedule():
 
 def _write_schedule(d):
     os.makedirs(os.path.dirname(SCHEDULE_PATH), exist_ok=True)
-    with open(SCHEDULE_PATH, 'w', encoding='utf-8') as f:
+    tmp = SCHEDULE_PATH + ".tmp"
+    with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(d, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, SCHEDULE_PATH)
+
+SCHEDULE_RUN_PATH = os.path.expanduser("~/.player/schedule_runs.json")
+schedule_rule_lock = threading.Lock()
+
+def _read_schedule_runs():
+    try:
+        with open(SCHEDULE_RUN_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+def _write_schedule_runs(data):
+    os.makedirs(os.path.dirname(SCHEDULE_RUN_PATH), exist_ok=True)
+    tmp = SCHEDULE_RUN_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, SCHEDULE_RUN_PATH)
+
+def _scheduled_playback_loop():
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Asia/Kolkata")
+    except Exception:
+        tz = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    weekdays = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+    while True:
+        try:
+            now = datetime.datetime.now(tz)
+            day, clock, run_key = weekdays[now.weekday()], now.strftime("%H:%M"), now.strftime("%Y-%m-%d")
+            rules = _read_schedule().get("playback_rules", [])
+            if isinstance(rules, list):
+                for rule in rules:
+                    if not isinstance(rule, dict) or not rule.get("enabled", True):
+                        continue
+                    if rule.get("time") != clock or rule.get("day") not in (day, "everyday"):
+                        continue
+                    rule_id = str(rule.get("id", ""))
+                    if not rule_id:
+                        continue
+                    with schedule_rule_lock:
+                        runs = _read_schedule_runs()
+                        if runs.get(rule_id) == run_key:
+                            continue
+                        runs[rule_id] = run_key
+                        _write_schedule_runs(runs)
+                    folder, index = str(rule.get("folder", "")).strip(), str(rule.get("index", "0"))
+                    if not folder or not index.isdigit():
+                        log("SCHEDULE SKIPPED: invalid rule " + rule_id)
+                        continue
+                    single = "1" if rule.get("single") else "0"
+                    log("SCHEDULE TRIGGER: " + folder + " at " + clock + " IST — interrupting current playback")
+                    try:
+                        _spawn(["_run", folder, index, single])
+                    except Exception as exc:
+                        log(f"SCHEDULE START FAILED: {type(exc).__name__}: {exc}")
+        except Exception as exc:
+            log(f"SCHEDULER WARNING: {type(exc).__name__}: {exc}")
+        time.sleep(2)
 
 def _is_admin(handler):
     tok = handler.headers.get('X-Admin-Token') or ''
@@ -290,6 +355,61 @@ class H(BaseHTTPRequestHandler):
             if p == '/api/admin/logout':
                 tok = self.headers.get('X-Admin-Token') or ''
                 ADMIN_TOKENS.discard(tok)
+                return self._json({'ok': True})
+
+            if p == '/api/schedule/rule-add':
+                folder = form.get('folder', [''])[0].strip()
+                day = form.get('day', [''])[0].strip().lower()
+                clock = form.get('time', [''])[0].strip()
+                raw_index = form.get('index', ['folder'])[0].strip()
+                single = raw_index != 'folder'
+                index = raw_index if single else '0'
+                if not folder or day not in ('everyday','monday','tuesday','wednesday','thursday','friday','saturday','sunday'):
+                    return self._json({'ok': False, 'error': 'Choose a folder and valid day'}, 400)
+                if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', clock):
+                    return self._json({'ok': False, 'error': 'Time must be HH:MM'}, 400)
+                if not index.isdigit():
+                    return self._json({'ok': False, 'error': 'Invalid song selection'}, 400)
+                available = [x for x in run_out(['folders'], 20).splitlines() if x]
+                if folder not in available:
+                    return self._json({'ok': False, 'error': 'Folder not found'}, 404)
+                songs = [x for x in run_out(['songs', folder], 20).splitlines() if x]
+                if not songs or int(index) >= len(songs):
+                    return self._json({'ok': False, 'error': 'Selected song is not available'}, 404)
+                import secrets
+                sched = _read_schedule()
+                rules = sched.setdefault('playback_rules', [])
+                if not isinstance(rules, list): rules = sched['playback_rules'] = []
+                rule = {'id': secrets.token_hex(6), 'day': day, 'time': clock,
+                        'folder': folder, 'index': index, 'song': songs[int(index)],
+                        'single': single, 'enabled': True}
+                rules.append(rule)
+                _write_schedule(sched)
+                return self._json({'ok': True, 'rule': rule})
+
+            if p == '/api/schedule/rule-toggle':
+                rule_id = form.get('id', [''])[0].strip()
+                enabled = form.get('enabled', [''])[0].strip().lower() in ('1','true','yes')
+                sched = _read_schedule()
+                for rule in sched.get('playback_rules', []):
+                    if str(rule.get('id')) == rule_id:
+                        rule['enabled'] = enabled
+                        _write_schedule(sched)
+                        return self._json({'ok': True})
+                return self._json({'ok': False, 'error': 'Schedule not found'}, 404)
+
+            if p == '/api/schedule/rule-delete':
+                rule_id = form.get('id', [''])[0].strip()
+                sched = _read_schedule()
+                old = sched.get('playback_rules', [])
+                new = [r for r in old if str(r.get('id')) != rule_id]
+                if len(new) == len(old):
+                    return self._json({'ok': False, 'error': 'Schedule not found'}, 404)
+                sched['playback_rules'] = new
+                _write_schedule(sched)
+                runs = _read_schedule_runs()
+                runs.pop(rule_id, None)
+                _write_schedule_runs(runs)
                 return self._json({'ok': True})
 
             if p == '/api/schedule/add':
@@ -595,6 +715,8 @@ if __name__ == '__main__':
         print("🔐 Admin password loaded from PLAYER_ADMIN_PASSWORD", flush=True)
     print(f"📡 Live playback log: {PLAYER_LOG}", flush=True)
     threading.Thread(target=tail_player_log, daemon=True, name="player-log-tail").start()
+    threading.Thread(target=_scheduled_playback_loop, daemon=True, name="scheduled-playback").start()
+    log("SCHEDULER READY — Asia/Kolkata time; scheduled playback interrupts current playback")
     log("WEB SERVER READY — web requests and playback logs will appear here")
     try: ThreadingHTTPServer(('0.0.0.0', PORT), H).serve_forever()
     except KeyboardInterrupt: _shutdown(None, None)
