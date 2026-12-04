@@ -566,7 +566,7 @@ case "$1" in
         : > "$STATE_DIR/queue.txt"
         setsid bash "$0" _run "$2" 0 >/dev/null 2>&1 < /dev/null & echo $! > "$LOOP_PID_FILE" 
         ;;
-    _run)        run_loop "$2" "$3" ;;
+    _run)        run_loop "$2" "$3" "${4:-0}" ;;
     _loop)       run_loop "$2" 0 ;;
     _multi)      
         while IFS= read -r fld; do
