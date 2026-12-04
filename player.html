@@ -1248,7 +1248,7 @@ loadStatus = async function(force){
 (async function initV2(){
   await loadSchedule();
   switchView(CURRENT_VIEW);
-  if((CURRENT_VIEW === 'folders' || CURRENT_VIEW === 'timed') && !ADMIN_TOKEN) switchView('days');
+  if(CURRENT_VIEW === 'timed' && !ADMIN_TOKEN) switchView('days');
   if(CURRENT_VIEW === 'timed' && ADMIN_TOKEN){await loadTimedRules();await loadRuleFolders();}
 })();
 </script>
