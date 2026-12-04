@@ -174,6 +174,46 @@ cast_retry() {
 }
 
 cast_play()   { cast_retry load "$1" >/dev/null 2>&1; }
+
+# Send the load request in the background while checking the speaker. Some
+# go-chromecast load calls wait for a response even after Google Home has
+# already started buffering; don't resend a URL just because that CLI timed out.
+cast_play_fast() {
+    local url="$1" load_pid status attempt rc
+    cast_retry load "$url" >/dev/null 2>&1 &
+    load_pid=$!
+
+    for attempt in {1..10}; do
+        if ! kill -0 "$load_pid" 2>/dev/null; then
+            wait "$load_pid"
+            rc=$?
+            if [ "$rc" -eq 0 ]; then return 0; fi
+            break
+        fi
+
+        sleep 1
+        status="$(cast_status)"
+        if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
+            player_log "CAST LOAD ACCEPTED: Google Home is active; skipping duplicate load"
+            # The Cast device has accepted the URL. The CLI may still be
+            # waiting for its own response; leave its bounded timeout in place.
+            return 0
+        fi
+    done
+
+    # One final status check catches a load that became active at the same
+    # moment the command timed out.
+    status="$(cast_status)"
+    if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
+        player_log "CAST LOAD ACCEPTED: Google Home became active after load response"
+        return 0
+    fi
+
+    wait "$load_pid" 2>/dev/null
+    rc=$?
+    return "$rc"
+}
+
 cast_pause()  { cast_retry pause >/dev/null 2>&1; }
 cast_resume() { cast_retry unpause >/dev/null 2>&1; }
 cast_stop()   { cast_retry stop >/dev/null 2>&1; }
@@ -488,10 +528,9 @@ run_loop() {
         player_log "NOW PLAYING [$((i+1))/$total] folder='$folder' track='$name'"
         player_log "CAST LOAD: sending track to Google Home"
 
-        if ! cast_play "$url"; then
-            player_log "CAST LOAD WARNING: first load attempt failed for '$name'; retrying in 2s"
-            sleep 2
-            if ! cast_play "$url"; then
+        if ! cast_play_fast "$url"; then
+            player_log "CAST LOAD WARNING: '$name' did not become active; retrying once"
+            if ! cast_play_fast "$url"; then
                 player_log "CAST LOAD FAILED TWICE: $name"
                 i=$((i+1)); [ "$single" = "1" ] && break
                 continue
@@ -674,10 +713,10 @@ case "$1" in
 
             echo "[$(date '+%H:%M:%S')] DayAll [$((i+1))/$total]: $name" >> "$STATE_DIR/loop.log"
             
-            if ! cast_play "$url"; then
-                sleep 2
-                if ! cast_play "$url"; then
-                    echo "[$(date '+%H:%M:%S')] Day queue load failed: $name" >> "$STATE_DIR/loop.log"
+            if ! cast_play_fast "$url"; then
+                player_log "DAY QUEUE LOAD WARNING: '$name' did not become active; retrying once"
+                if ! cast_play_fast "$url"; then
+                    player_log "DAY QUEUE LOAD FAILED TWICE: $name"
                     i=$((i+1))
                     continue
                 fi
