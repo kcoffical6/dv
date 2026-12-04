@@ -305,10 +305,23 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             p = urlparse(self.path).path
-            # Every POST except login requires a valid session. This protects
-            # playback, queue, speaker settings and schedule mutations.
-            if p != '/api/admin/login' and not _is_admin(self):
+            # Playback is a normal player action and must not require a password.
+            # Keep authentication only on administrative changes.
+            public_playback_routes = {
+                '/api/queue-folder', '/api/queue-song', '/api/day-play-all',
+                '/api/clear-queue', '/api/random', '/api/play-one',
+                '/api/play-folder', '/api/setvol', '/api/next', '/api/prev',
+                '/api/pause', '/api/resume', '/api/stop'
+            }
+            admin_routes = {
+                '/api/setip', '/api/admin/logout', '/api/schedule/rule-add',
+                '/api/schedule/rule-toggle', '/api/schedule/rule-delete',
+                '/api/schedule/add', '/api/schedule/remove', '/api/schedule/label'
+            }
+            if p in admin_routes and not _is_admin(self):
                 return self._json({'ok': False, 'error': 'Admin authentication required'}, 401)
+            if p not in public_playback_routes and p not in admin_routes and p != '/api/admin/login':
+                return self._json({'ok': False, 'error': 'Unknown API endpoint'}, 404)
             form = parse_qs(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode())
             
             if p == '/api/setip':
