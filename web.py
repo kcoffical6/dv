@@ -3,9 +3,10 @@ from urllib.parse import urlparse, parse_qs
 import subprocess, json, urllib.request, urllib.parse
 import sys, os, time, http.client, signal, threading
 
-PLAY = "/data/data/com.termux/files/home/play.sh"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PLAY = os.path.join(BASE_DIR, "play.sh")
 PORT = 47820
-HTML_PATH = os.path.expanduser("~/player.html")
+HTML_PATH = os.path.join(BASE_DIR, "player.html")
 ADMIN_PASS = "changeme"  # <-- CHANGE THIS
 SCHEDULE_PATH = os.path.expanduser("~/.player/schedule.json")
 ADMIN_TOKENS = set()  # in-memory valid session tokens
@@ -38,7 +39,10 @@ def run_sync(args, timeout=15):
     try:
         r = subprocess.run(["bash", PLAY] + args, capture_output=True, text=True, timeout=timeout, env=ENV, cwd=os.path.expanduser("~"))
         return r.returncode == 0, r.stdout, r.stderr
-    except Exception as e: return False, "", str(e)
+    except subprocess.TimeoutExpired:
+        return False, "", f"Command timed out after {timeout}s: {' '.join(args)}"
+    except Exception as e:
+        return False, "", f"{type(e).__name__}: {e}"
 
 def run_out(args, timeout=15): return run_sync(args, timeout)[1]
 
@@ -49,7 +53,10 @@ def _spawn(args):
         control_generation += 1
         while True:
             try:
-                control_queue.get_nowait()
+                pending = control_queue.get_nowait()
+                if len(pending) > 2 and pending[2] is not None:
+                    try: pending[2].put_nowait((False, "", "Cancelled because a new playlist started"))
+                    except queue.Full: pass
                 control_queue.task_done()
             except queue.Empty:
                 break
@@ -95,14 +102,19 @@ control_generation = 0
 
 def control_worker():
     while True:
-        generation, args = control_queue.get()
+        generation, args, result_queue = control_queue.get()
         try:
             with control_lock:
                 if generation != control_generation:
+                    if result_queue is not None:
+                        result_queue.put((False, "", "Control cancelled because playback changed"))
                     continue
-                ok, out, err = run_sync(args, timeout=15)
+                command_timeout = 13 if args and args[0] == "setvol" else 15
+                ok, out, err = run_sync(args, timeout=command_timeout)
                 if not ok:
                     log(f"Control failed: {args[0]}: {err or out}")
+                if result_queue is not None:
+                    result_queue.put((ok, out, err))
         finally:
             control_queue.task_done()
 
@@ -316,12 +328,30 @@ class H(BaseHTTPRequestHandler):
                 
             if p in ('/api/setvol','/api/next','/api/prev','/api/pause','/api/resume','/api/stop'):
                 cmd = p.split('/')[-1]
-                args = [cmd, form.get('value',['60'])[0]] if cmd == 'setvol' else [cmd]
-                control_queue.put((control_generation, args))
-                return self._json({'msg':cmd, 'queued':True})
-                
-            self._json({'error':'unknown'}, 404)
-        except Exception as e: log(f"Error: {e}")
+                if cmd == 'setvol':
+                    raw_value = form.get('value', [''])[0]
+                    try:
+                        value = int(raw_value)
+                        if value < 0 or value > 100: raise ValueError()
+                    except (TypeError, ValueError):
+                        return self._json({'ok': False, 'error': 'Volume must be a whole number from 0 to 100'}, 400)
+                    result_queue = queue.Queue(maxsize=1)
+                    control_queue.put((control_generation, ['setvol', str(value)], result_queue))
+                    try:
+                        ok, out, err = result_queue.get(timeout=16)
+                    except queue.Empty:
+                        return self._json({'ok': False, 'error': 'Google Home volume command timed out. Check speaker connection and player logs.'}, 504)
+                    if not ok:
+                        detail = (err or out or 'Google Home rejected the volume command').strip()
+                        return self._json({'ok': False, 'error': detail}, 502)
+                    return self._json({'ok': True, 'volume': value, 'msg': out.strip() or f'Volume set to {value}%'})
+                control_queue.put((control_generation, [cmd], None))
+                return self._json({'ok': True, 'msg':cmd, 'queued':True})
+
+            return self._json({'ok': False, 'error':'Unknown API endpoint'}, 404)
+        except Exception as e:
+            log(f"POST {self.path} failed: {type(e).__name__}: {e}")
+            return self._json({'ok': False, 'error': f"{type(e).__name__}: {e}"}, 500)
 
     def do_GET(self):
         try:
@@ -440,8 +470,22 @@ class H(BaseHTTPRequestHandler):
                     return self._json({'error': 'Invalid playlist response'}, 502)
             if p == '/api/songs': return self._json([x for x in run_out(['songs', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
             if p == '/api/urls': return self._json([x for x in run_out(['urls', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
+            if p == '/api/volume':
+                ok, out, err = run_sync(['getvol'], timeout=8)
+                if not ok:
+                    return self._json({'ok': False, 'error': (err or out or 'Unable to read Google Home volume').strip()}, 502)
+                import re
+                match = re.search(r'(?<![0-9.])(1(?:\.0+)?|0(?:\.\d+)?)(?![0-9.])', out.strip())
+                if not match:
+                    return self._json({'ok': False, 'error': f"Could not understand speaker volume response: {out.strip()[:160]}"}, 502)
+                level = max(0.0, min(1.0, float(match.group(1))))
+                return self._json({'ok': True, 'volume': round(level * 100), 'raw': out.strip()})
+
             if p == '/api/status':
-                d = {}; out = run_out(['status'])
+                ok, out, err = run_sync(['status'], timeout=8)
+                if not ok:
+                    return self._json({'ok': False, 'error': (err or out or 'Unable to read player status').strip()}, 502)
+                d = {}
                 for line in out.strip().split('\n'):
                     if ':' in line: k,v = line.split(':',1); d[k.strip()] = v.strip()
                 
@@ -455,7 +499,9 @@ class H(BaseHTTPRequestHandler):
                         pass
                 return self._json(d)
             self.send_error(404)
-        except: pass
+        except Exception as e:
+            log(f"GET {self.path} failed: {type(e).__name__}: {e}")
+            return self._json({'ok': False, 'error': f"{type(e).__name__}: {e}"}, 500)
 
 def _shutdown(s, f):
     print("\n🛑 Shutting down..."); run_sync(['kill-loop'], 3); sys.exit(0)
