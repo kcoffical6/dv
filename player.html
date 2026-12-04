@@ -209,10 +209,68 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 }
 @media(max-width:390px){.topbar-inner::before{display:none;}}
 </style>
+<style id="sidebar-and-scheduler">
+:root{--sidebar-w:224px}
+.app-sidebar{position:fixed;z-index:120;left:0;top:0;bottom:0;width:var(--sidebar-w);padding:22px 14px;background:rgba(12,18,29,.97);border-right:1px solid var(--border);backdrop-filter:blur(22px);display:flex;flex-direction:column;gap:8px}
+.sidebar-brand{padding:8px 10px 22px;font-size:13px;font-weight:900;letter-spacing:.16em}
+.sidebar-label{padding:10px 10px 4px;color:var(--text-mute);font-size:10px;font-weight:800;letter-spacing:.14em}
+.side-link{width:100%;text-align:left;padding:12px 13px;border:1px solid transparent;border-radius:12px;background:transparent;color:var(--text-dim);font:600 13px Inter,sans-serif;cursor:pointer}
+.side-link.active,.side-link:hover{background:rgba(85,230,165,.1);border-color:rgba(85,230,165,.18);color:var(--accent)}
+.sidebar-spacer{flex:1}
+.sidebar-note{font-size:11px;color:var(--text-mute);padding:10px}
+.sidebar-toggle{display:none}
+.sidebar-shade{display:none}
+.container{margin-left:var(--sidebar-w)!important;width:calc(100% - var(--sidebar-w))!important;max-width:980px!important;padding:0 22px!important}
+.topbar{margin-left:var(--sidebar-w);padding-left:8px}
+.schedule-view{display:none;padding:0 0 30px}
+.schedule-view.active{display:block}
+.schedule-panel{background:linear-gradient(145deg,rgba(24,33,49,.96),rgba(15,21,32,.96));border:1px solid var(--border);border-radius:18px;padding:18px;margin-bottom:14px}
+.schedule-title{font-size:21px;font-weight:800;margin-bottom:5px}
+.schedule-hint{color:var(--text-dim);font-size:12px;margin-bottom:16px}
+.schedule-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.schedule-form label{display:flex;flex-direction:column;gap:6px;color:var(--text-dim);font-size:12px}
+.schedule-form select,.schedule-form input{width:100%;min-height:44px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-hi);color:var(--text);font:inherit}
+.schedule-submit{grid-column:1/-1;border:0;border-radius:11px;padding:13px;background:var(--accent);color:#07130d;font-weight:800}
+.timed-rule{display:flex;align-items:center;gap:10px;padding:13px 0;border-bottom:1px solid var(--border)}
+.timed-rule:last-child{border-bottom:0}
+.rule-main{flex:1;min-width:0}
+.rule-time{font-size:17px;font-weight:800;color:var(--accent)}
+.rule-desc{font-size:12px;color:var(--text-dim);overflow-wrap:anywhere}
+.rule-actions{display:flex;gap:6px;align-items:center}
+.rule-actions button{border:1px solid var(--border);background:var(--surface-3);color:var(--text);border-radius:9px;padding:8px;font-size:12px}
+.rule-actions button.delete{color:var(--red)}
+@media(max-width:800px){
+ .app-sidebar{transform:translateX(-105%);transition:transform .22s ease;box-shadow:20px 0 55px rgba(0,0,0,.4)}
+ body.sidebar-open .app-sidebar{transform:translateX(0)}
+ .sidebar-shade{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:110;opacity:0;pointer-events:none;transition:opacity .2s}
+ body.sidebar-open .sidebar-shade{opacity:1;pointer-events:auto}
+ .sidebar-toggle{display:flex;flex-shrink:0}
+ .container{margin-left:0!important;width:100%!important;padding:0 12px!important}
+ .topbar{margin-left:0;padding-left:0}
+ .topbar-inner{justify-content:flex-start;overflow-x:auto}
+ .topbar-inner::before{display:none}
+ .schedule-form{grid-template-columns:1fr}
+}
+</style>
 </head><body>
+
+<div class="sidebar-shade" onclick="closeSidebar()"></div>
+<aside class="app-sidebar" id="app-sidebar">
+  <div class="sidebar-brand">HALL MUSIC</div>
+  <div class="sidebar-label">PLAYER</div>
+  <button class="side-link active" id="nav-days" onclick="switchView('days');closeSidebar()">📅 &nbsp; Day Collections</button>
+  <button class="side-link" id="nav-folders" onclick="promptAdmin();closeSidebar()">🎵 &nbsp; Music Library</button>
+  <button class="side-link" id="nav-timed" onclick="openTimedSchedule();closeSidebar()">⏰ &nbsp; Scheduled Playback</button>
+  <div class="sidebar-spacer"></div>
+  <div class="sidebar-label">DEVICE</div>
+  <button class="side-link" onclick="openQueueModal();closeSidebar()">📋 &nbsp; Play Queue</button>
+  <button class="side-link" onclick="openIPModal();closeSidebar()">⚙️ &nbsp; Speaker Settings</button>
+  <div class="sidebar-note">Scheduled playback runs on the phone server, even when this page is closed.</div>
+</aside>
 
 <div class="topbar">
   <div class="topbar-inner">
+    <button class="icon-btn sidebar-toggle" onclick="toggleSidebar()" aria-label="Open menu">☰</button>
     <div class="mode-switch">
       <button id="mode-hall" onclick="setMode('hall')" class="active">🔊 <span class="lbl">Hall</span></button>
       <button id="mode-phone" onclick="setMode('phone')">📱 <span class="lbl">Phone</span></button>
@@ -238,6 +296,31 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   </div>
   <div id="list"></div>
   <div id="days-view" class="days-view" style="display:none;"></div>
+  <section id="timed-view" class="schedule-view">
+    <div class="schedule-panel">
+      <div class="schedule-title">Scheduled Playback</div>
+      <div class="schedule-hint">Choose a day, time and song. At that time, the speaker will stop the current song and start this selection. Uses India time (IST).</div>
+      <div class="schedule-form">
+        <label>Day
+          <select id="rule-day"><option value="everyday">Every day</option><option value="monday">Monday</option><option value="tuesday">Tuesday</option><option value="wednesday">Wednesday</option><option value="thursday">Thursday</option><option value="friday">Friday</option><option value="saturday">Saturday</option><option value="sunday">Sunday</option></select>
+        </label>
+        <label>Time (IST)
+          <input id="rule-time" type="time" value="06:00">
+        </label>
+        <label>Folder
+          <select id="rule-folder" onchange="loadRuleSongs()"><option value="">Loading folders...</option></select>
+        </label>
+        <label>Play
+          <select id="rule-song"><option value="folder">Entire folder, from the first song</option></select>
+        </label>
+        <button class="schedule-submit" onclick="addTimedRule()">＋ Add Schedule</button>
+      </div>
+    </div>
+    <div class="schedule-panel">
+      <div class="schedule-title">Your schedules</div>
+      <div id="timed-rules"><div class="skeleton">Loading schedules...</div></div>
+    </div>
+  </section>
 </div>
 
 <audio id="audio" preload="none"></audio>
@@ -891,17 +974,68 @@ async function promptAdmin(){
   }catch(e){ toast(e.message || 'Login failed',true); }
 }
 
+function toggleSidebar(){document.body.classList.toggle('sidebar-open');}
+function closeSidebar(){document.body.classList.remove('sidebar-open');}
+async function openTimedSchedule(){
+  if(!ADMIN_TOKEN){await promptAdmin();if(!ADMIN_TOKEN)return;}
+  switchView('timed');
+  await loadTimedRules();
+  await loadRuleFolders();
+}
 function switchView(v){
-  if(v === 'folders' && !ADMIN_TOKEN){ promptAdmin(); return; }
+  if((v === 'folders' || v === 'timed') && !ADMIN_TOKEN){ promptAdmin(); return; }
   CURRENT_VIEW = v;
   sessionStorage.setItem('view', v);
   document.getElementById('view-days').classList.toggle('active', v==='days');
   document.getElementById('view-folders').classList.toggle('active', v==='folders');
+  document.getElementById('nav-days').classList.toggle('active', v==='days');
+  document.getElementById('nav-folders').classList.toggle('active', v==='folders');
+  document.getElementById('nav-timed').classList.toggle('active', v==='timed');
   document.getElementById('days-view').style.display = v==='days' ? '' : 'none';
   document.getElementById('list').style.display = v==='folders' ? '' : 'none';
+  document.getElementById('timed-view').classList.toggle('active', v==='timed');
   document.querySelector('.search-wrap').style.display = v==='folders' ? '' : 'none';
   if(v==='days') renderDays();
-  else renderFoldersView();
+  else if(v==='folders') renderFoldersView();
+}
+
+async function loadRuleFolders(){
+  const folders=await get('/api/folders'),sel=document.getElementById('rule-folder');
+  if(!sel)return;
+  const current=sel.value;
+  sel.innerHTML=(folders||[]).map(f=>'<option value="'+esc(f)+'">'+esc(f)+'</option>').join('');
+  if(current&&[...sel.options].some(o=>o.value===current))sel.value=current;
+  await loadRuleSongs();
+}
+async function loadRuleSongs(){
+  const folder=document.getElementById('rule-folder').value,sel=document.getElementById('rule-song');
+  if(!folder){sel.innerHTML='<option value="folder">Select a folder first</option>';return;}
+  const songs=await get('/api/songs?folder='+encodeURIComponent(folder));
+  sel.innerHTML='<option value="folder">Entire folder, from the first song</option>'+
+    (songs||[]).map((s,i)=>'<option value="'+i+'">'+(i+1)+'. '+esc(s)+'</option>').join('');
+}
+async function loadTimedRules(){
+  const data=await get('/api/schedule'),rules=Array.isArray(data.playback_rules)?data.playback_rules:[],box=document.getElementById('timed-rules');
+  if(!rules.length){box.innerHTML='<div class="empty">No timed schedules yet.</div>';return;}
+  const names={everyday:'Every day',monday:'Every Monday',tuesday:'Every Tuesday',wednesday:'Every Wednesday',thursday:'Every Thursday',friday:'Every Friday',saturday:'Every Saturday',sunday:'Every Sunday'};
+  box.innerHTML=rules.map(r=>'<div class="timed-rule"><div class="rule-main"><div class="rule-time">'+esc(r.time||'')+' · '+esc(names[r.day]||r.day||'')+'</div><div class="rule-desc">'+esc(r.song||r.folder||'')+'<br>'+esc(r.folder||'')+'</div></div><div class="rule-actions"><button onclick="toggleTimedRule(\''+r.id+'\','+(!r.enabled)+')">'+(r.enabled?'On':'Off')+'</button><button class="delete" onclick="deleteTimedRule(\''+r.id+'\')">Delete</button></div></div>').join('');
+}
+async function addTimedRule(){
+  const folder=document.getElementById('rule-folder').value,day=document.getElementById('rule-day').value,time=document.getElementById('rule-time').value,index=document.getElementById('rule-song').value||'folder';
+  if(!folder||!time){toast('Choose folder and time',true);return;}
+  const body='folder='+encodeURIComponent(folder)+'&day='+encodeURIComponent(day)+'&time='+encodeURIComponent(time)+'&index='+encodeURIComponent(index);
+  const r=await fetch('/api/schedule/rule-add',{method:'POST',headers:adminHeaders(),body}),j=await r.json();
+  if(!j.ok){toast(j.error||'Could not add schedule',true);return;}
+  toast('Schedule added');await loadTimedRules();
+}
+async function toggleTimedRule(id,enabled){
+  const r=await fetch('/api/schedule/rule-toggle',{method:'POST',headers:adminHeaders(),body:'id='+encodeURIComponent(id)+'&enabled='+enabled}),j=await r.json();
+  if(!j.ok){toast(j.error||'Update failed',true);return;}await loadTimedRules();
+}
+async function deleteTimedRule(id){
+  if(!confirm('Delete this schedule?'))return;
+  const r=await fetch('/api/schedule/rule-delete',{method:'POST',headers:adminHeaders(),body:'id='+encodeURIComponent(id)}),j=await r.json();
+  if(!j.ok){toast(j.error||'Delete failed',true);return;}await loadTimedRules();
 }
 
 function adminHeaders(){
@@ -1114,7 +1248,8 @@ loadStatus = async function(force){
 (async function initV2(){
   await loadSchedule();
   switchView(CURRENT_VIEW);
-  if(CURRENT_VIEW === 'folders' && !ADMIN_TOKEN) switchView('days');
+  if((CURRENT_VIEW === 'folders' || CURRENT_VIEW === 'timed') && !ADMIN_TOKEN) switchView('days');
+  if(CURRENT_VIEW === 'timed' && ADMIN_TOKEN){await loadTimedRules();await loadRuleFolders();}
 })();
 </script>
 <script>
