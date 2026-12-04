@@ -385,6 +385,14 @@ class H(BaseHTTPRequestHandler):
                 sched = _read_schedule()
                 rules = sched.setdefault('playback_rules', [])
                 if not isinstance(rules, list): rules = sched['playback_rules'] = []
+                all_days = {'monday','tuesday','wednesday','thursday','friday','saturday','sunday'}
+                requested_days = all_days if day == 'everyday' else {day}
+                for existing in rules:
+                    if not isinstance(existing, dict) or not existing.get('enabled', True):
+                        continue
+                    existing_days = all_days if existing.get('day') == 'everyday' else {existing.get('day')}
+                    if existing.get('time') == clock and requested_days.intersection(existing_days):
+                        return self._json({'ok': False, 'error': 'Another enabled schedule already uses this time on an overlapping day'}, 409)
                 rule = {'id': secrets.token_hex(6), 'day': day, 'time': clock,
                         'folder': folder, 'index': index, 'song': songs[int(index)],
                         'single': single, 'enabled': True}
