@@ -143,16 +143,8 @@ def tail_player_log():
                         stream.close()
                     stream = open(PLAYER_LOG, "r", encoding="utf-8", errors="replace")
                     last_inode = stat.st_ino
-                    # Show a small recent history, then follow new lines.
-                    stream.seek(0, os.SEEK_END)
-                    end = stream.tell()
-                    start = max(0, end - 12000)
-                    stream.seek(start)
-                    if start:
-                        stream.readline()
-                    recent = stream.readlines()
-                    for line in recent[-25:]:
-                        print(f"[PLAYBACK] {line.rstrip()}", flush=True)
+                    # Start at the end of the existing log. Historical entries
+                    # remain in loop.log but are not replayed in the live terminal.
                     stream.seek(0, os.SEEK_END)
                 line = stream.readline()
                 if line:
