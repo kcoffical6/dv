@@ -108,7 +108,7 @@ def _scheduled_playback_loop():
                     single = "1" if rule.get("single") else "0"
                     log("SCHEDULE TRIGGER: " + folder + " at " + clock + " IST — interrupting current playback")
                     try:
-                        _spawn(["_run", folder, index, single], clear_queues=True)
+                        _spawn(["_run", folder, index, single, "1"], clear_queues=True)
                     except Exception as exc:
                         log(f"SCHEDULE START FAILED: {type(exc).__name__}: {exc}")
         except Exception as exc:
