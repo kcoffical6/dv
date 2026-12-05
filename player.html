@@ -259,12 +259,13 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <div class="sidebar-brand">HALL MUSIC</div>
   <div class="sidebar-label">PLAYER</div>
   <button class="side-link active" id="nav-days" onclick="switchView('days');closeSidebar()">📅 &nbsp; Day Collections</button>
-  <button class="side-link" id="nav-folders" onclick="promptAdmin();closeSidebar()">🎵 &nbsp; Music Library</button>
+  <button class="side-link" id="nav-folders" onclick="switchView('folders');closeSidebar()">🎵 &nbsp; Music Library</button>
   <button class="side-link" id="nav-timed" onclick="openTimedSchedule();closeSidebar()">⏰ &nbsp; Scheduled Playback</button>
+  <button class="side-link" id="admin-mode-btn" onclick="toggleAdminMode()">🔐 &nbsp; Admin Mode</button>
   <div class="sidebar-spacer"></div>
   <div class="sidebar-label">DEVICE</div>
   <button class="side-link" onclick="openQueueModal();closeSidebar()">📋 &nbsp; Play Queue</button>
-  <button class="side-link" onclick="openIPModal();closeSidebar()">⚙️ &nbsp; Speaker Settings</button>
+  <button class="side-link" id="nav-ip" onclick="openIPModal();closeSidebar()">⚙️ &nbsp; IP Change</button>
   <div class="sidebar-note">Scheduled playback runs on the phone server, even when this page is closed.</div>
 </aside>
 
@@ -277,12 +278,12 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
     </div>
     <div class="mode-switch" style="margin-left:8px;">
       <button id="view-days" onclick="switchView('days')" class="active">📅 Days</button>
-      <button id="view-folders" onclick="promptAdmin()">📁 Folders</button>
+      <button id="view-folders" onclick="switchView('folders')">📁 Folders</button>
     </div>
     <div style="display:flex; gap:6px; align-items:center;">
       <div class="battery" id="battery-badge"><span id="bat-icon">🔋</span><span id="bat-pct">--%</span></div>
       <button class="icon-btn" id="queue-btn" onclick="openQueueModal()" title="Play Queue">📋</button>
-      <button class="icon-btn" id="ip-btn" onclick="openIPModal()" title="Speaker IP">⚙️</button>
+      <button class="icon-btn" id="ip-btn" onclick="openIPModal()" title="IP Change">⚙️</button>
       <button class="icon-btn" id="langbtn" onclick="toggleLang()">ಕನ</button>
     </div>
   </div>
@@ -501,6 +502,7 @@ async function clearQueue(){
 
 // --- IP MODAL ---
 async function openIPModal(){
+  if(!ADMIN_TOKEN){toast('Enable Admin Mode to change the speaker IP',true);return;}
   document.getElementById('ip-modal').classList.add('show');
   try{
     const j = await get('/api/getip');
@@ -524,8 +526,8 @@ async function refreshIP(){
 async function saveIP(){
   const ip = document.getElementById('ip-input').value.trim();
   try{
-    const token = await requestAdminToken();
-    if(!token) return;
+    const token = ADMIN_TOKEN;
+    if(!token){toast('Enable Admin Mode first',true);return;}
     const r = await readApiResponse(await fetch('/api/setip', {
       method:'POST',
       headers:{'Content-Type':'application/x-www-form-urlencoded','X-Admin-Token':token},
@@ -557,7 +559,7 @@ function requestErrorMessage(error, url){
 }
 async function requestAdminToken(force=false){
   if(ADMIN_TOKEN && !force) return ADMIN_TOKEN;
-  const password = prompt('Enter player admin password to control playback:');
+  const password = prompt('Enter admin password to enable Edit Mode:');
   if(!password) return '';
   const response = await fetch('/api/admin/login', {
     method:'POST',
@@ -965,23 +967,35 @@ async function loadSchedule(){
   try{ SCHEDULE = await get('/api/schedule'); }catch(e){}
 }
 
-async function promptAdmin(){
+function updateAdminModeUI(){
+  const button=document.getElementById('admin-mode-btn');
+  if(!button)return;
+  button.textContent=ADMIN_TOKEN?'✏️  Edit Mode':'🔐  Admin Mode';
+  button.title=ADMIN_TOKEN?'Tap to lock editing controls':'Tap to unlock editing controls';
+  button.classList.toggle('active',!!ADMIN_TOKEN);
+}
+async function toggleAdminMode(){
+  if(ADMIN_TOKEN){await lockAdmin();return;}
   try{
     const token=await requestAdminToken();
-    if(token){ switchView('folders'); toast('Admin unlocked'); }
-  }catch(e){ toast(e.message || 'Login failed',true); }
+    if(!token)return;
+    updateAdminModeUI();
+    await loadSchedule();
+    switchView('folders');
+    toast('Admin Mode enabled');
+  }catch(e){toast(e.message || 'Login failed',true);}
 }
 
 function toggleSidebar(){document.body.classList.toggle('sidebar-open');}
 function closeSidebar(){document.body.classList.remove('sidebar-open');}
 async function openTimedSchedule(){
-  if(!ADMIN_TOKEN){await promptAdmin();if(!ADMIN_TOKEN)return;}
+  if(!ADMIN_TOKEN){toast('Enable Admin Mode first',true);return;}
   switchView('timed');
   await loadTimedRules();
   await loadRuleFolders();
 }
 function switchView(v){
-  if(v === 'timed' && !ADMIN_TOKEN){ promptAdmin(); return; }
+  if(v === 'timed' && !ADMIN_TOKEN){ toast('Enable Admin Mode first',true); return; }
   CURRENT_VIEW = v;
   sessionStorage.setItem('view', v);
   document.getElementById('view-days').classList.toggle('active', v==='days');
@@ -1207,12 +1221,16 @@ async function renameExtra(){
   if(j.ok){ await loadSchedule(); toast('Renamed'); renderFoldersView(); }
   else toast('Failed', true);
 }
-function lockAdmin(){
-  fetch('/api/admin/logout', {method:'POST', headers:adminHeaders()}).catch(()=>{});
-  ADMIN_TOKEN = '';
+async function lockAdmin(){
+  const token=ADMIN_TOKEN;
+  ADMIN_TOKEN='';
   sessionStorage.removeItem('admin_token');
-  switchView('days');
-  toast('Locked');
+  updateAdminModeUI();
+  if(token)fetch('/api/admin/logout',{method:'POST',headers:{'X-Admin-Token':token}}).catch(()=>{});
+  if(CURRENT_VIEW==='timed')switchView('days');
+  else if(CURRENT_VIEW==='folders')await renderFoldersView();
+  else renderDays();
+  toast('Admin Mode locked');
 }
 
 // Override loadStatus to also track playing day for highlight
@@ -1245,6 +1263,7 @@ loadStatus = async function(force){
 // Init
 (async function initV2(){
   await loadSchedule();
+  updateAdminModeUI();
   switchView(CURRENT_VIEW);
   if(CURRENT_VIEW === 'timed' && !ADMIN_TOKEN) switchView('days');
   if(CURRENT_VIEW === 'timed' && ADMIN_TOKEN){await loadTimedRules();await loadRuleFolders();}
