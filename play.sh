@@ -455,7 +455,7 @@ kill_loop() {
 }
 
 run_loop() {
-    local folder="$1" start="$2" single="${3:-0}"
+    local folder="$1" start="$2" single="${3:-0}" no_queue="${4:-0}"
     ensure_cache "$folder" || {
         player_log "ERROR: Could not refresh song list for folder: $folder"
         set_playing 0
@@ -585,6 +585,14 @@ run_loop() {
         done
         [ "$single" = "1" ] && break
     done
+
+    # Scheduled playback must stay inside its selected folder/song.
+    # Do not hand off to manual folder/song queues when this run completes.
+    if [ "$no_queue" = "1" ]; then
+        player_log "SCHEDULE PLAYBACK COMPLETE: queue handoff suppressed"
+        set_playing 0
+        return 0
+    fi
 
     local qfile="$STATE_DIR/queue.txt"
     if [ -s "$qfile" ]; then
