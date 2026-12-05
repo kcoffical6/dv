@@ -1,8 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/bash
 export LANG=en_US.UTF-8
 export LC_ALL=en_US.UTF-8
+set -o pipefail
 
-DEVICE_IP="192.168.1.8"
+# Google Home identity is stable; its DHCP IP may change.
+GOOGLE_HOME_MAC="${GOOGLE_HOME_MAC:-ac:67:84:3a:57:ce}"
+DEVICE_IP=""
 RCLONE_CFG="/sdcard/Download/rclone.conf"
 REMOTE="4"
 BASE_PATH="4/songs"
@@ -11,7 +14,13 @@ ROOT_LABEL="🎵 (Root Songs)"
 
 STATE_DIR="$HOME/.player"
 CACHE_DIR="$STATE_DIR/cache"
-mkdir -p "$CACHE_DIR"
+ mkdir -p "$CACHE_DIR"
+
+# Persistent live diagnostics: view them in Termux with tail -f ~/.player/loop.log
+player_log() {
+    printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$STATE_DIR/loop.log"
+}
+
 [ -s "$STATE_DIR/device_ip" ] && DEVICE_IP="$(cat "$STATE_DIR/device_ip")"
 
 FOLDER_FILE="$STATE_DIR/current_folder"
@@ -28,19 +37,62 @@ PAUSED_FILE="$STATE_DIR/paused"
 CACHE_TTL=600
 GC="$HOME/go/bin/go-chromecast"
 
-# Discover the Google Cast speaker by its advertised name when the saved IP fails.
+# Resolve the Google Home's current DHCP address using its stable MAC first.
+# Termux may expose the neighbour table through /proc/net/arp or ip neigh.
+find_google_home_ip_by_mac() {
+    local found="" target
+    target="$(printf '%s' "$GOOGLE_HOME_MAC" | tr '[:upper:]' '[:lower:]')"
+    [ -n "$target" ] || return 1
+
+    found=$(awk -v mac="$target" '
+        tolower($4)==mac && $3!="0x0" {print $1; exit}
+    ' /proc/net/arp 2>/dev/null)
+
+    if [ -z "$found" ] && command -v ip >/dev/null 2>&1; then
+        found=$(ip neigh show 2>/dev/null | awk -v mac="$target" '
+            {
+                for (i=1; i<NF; i++) {
+                    if ($i=="lladdr" && tolower($(i+1))==mac) {
+                        print $1
+                        exit
+                    }
+                }
+            }')
+    fi
+
+    if [ -n "$found" ] && python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$found" >/dev/null 2>&1; then
+        printf '%s\n' "$found"
+        return 0
+    fi
+    return 1
+}
+
+save_device_ip() {
+    local ip="$1"
+    [ -n "$ip" ] || return 1
+    DEVICE_IP="$ip"
+    printf '%s\n' "$DEVICE_IP" > "$STATE_DIR/device_ip"
+}
+
+# MAC lookup is authoritative. Chromecast discovery is a fallback when
+# Termux cannot currently see the device's neighbour-table entry.
 discover_cast_ip() {
     local found=""
+    found="$(find_google_home_ip_by_mac)" && {
+        save_device_ip "$found"
+        return 0
+    }
+
     if command -v python3 >/dev/null 2>&1; then
         found=$(python3 - <<'PYCAST' 2>/dev/null
 try:
     import pychromecast
-    casts, browser = pychromecast.get_chromecasts(timeout=1)
+    casts, browser = pychromecast.get_chromecasts(timeout=2)
     try:
         for cast in casts:
             name = (getattr(cast, "name", "") or "").lower()
             host = getattr(getattr(cast, "cast_info", None), "host", "") or ""
-            if host and ("nest" in name or ("google" in name and "mini" in name)):
+            if host and ("google" in name or "nest" in name or "home" in name):
                 print(host)
                 break
     finally:
@@ -50,39 +102,118 @@ except Exception:
 PYCAST
 )
     fi
-    if [ -n "$found" ]; then
-        DEVICE_IP="$found"
-        printf '%s\n' "$DEVICE_IP" > "$STATE_DIR/device_ip"
-        return 0
-    fi
-    found=$(awk 'tolower($4)=="ac:67:84:3a:57:ce" {print $1; exit}' /proc/net/arp 2>/dev/null)
-    if [ -n "$found" ]; then
-        DEVICE_IP="$found"
-        printf '%s\n' "$DEVICE_IP" > "$STATE_DIR/device_ip"
+
+    if [ -n "$found" ] && python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$found" >/dev/null 2>&1; then
+        save_device_ip "$found"
         return 0
     fi
     return 1
 }
 
-# Refresh the speaker address before EVERY Cast command. If discovery is unavailable,
-# use the last saved IP and retry discovery once if that command fails.
+# Do not send commands to a fabricated/default address. If the saved address
+# is stale, rediscover by MAC and retry once.
 cast_retry() {
-    # Use the last known speaker IP immediately.
-    local rc
-    "$GC" -a "$DEVICE_IP" "$@"
-    rc=$?
+    local rc limit=10 old_ip refreshed_ip
+    # Status polling must never block the playback loop for a long time:
+    # the loop checks Next/Previous immediately after each status response.
+    [ "$1" = "status" ] && limit=4
 
-    # Only rediscover the speaker if the command fails.
-    if [ "$rc" -ne 0 ]; then
-        if discover_cast_ip; then
+    if [ -z "$DEVICE_IP" ]; then
+        player_log "CAST: no saved Google Home IP; discovering device"
+        discover_cast_ip || { player_log "CAST ERROR: Google Home discovery failed"; return 1; }
+        player_log "CAST: Google Home found at $DEVICE_IP"
+    fi
+
+    if command -v timeout >/dev/null 2>&1; then
+        timeout -k 1 "$limit" "$GC" -a "$DEVICE_IP" "$@"
+    else
+        "$GC" -a "$DEVICE_IP" "$@"
+    fi
+    rc=$?
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        player_log "CAST TIMEOUT: command='$*' after ${limit}s (IP $DEVICE_IP)"
+        # A load/volume timeout can happen after the router changes the
+        # speaker's DHCP address. Refresh from its stable MAC and retry only
+        # when the address actually changed; never waste another 10s retrying
+        # the same unreachable address. Keep status polling fast for controls.
+        if [ "$1" = "status" ]; then
+            return "$rc"
+        fi
+        old_ip="$DEVICE_IP"
+        refreshed_ip="$(find_google_home_ip_by_mac 2>/dev/null)" || refreshed_ip=""
+        if [ -n "$refreshed_ip" ] && [ "$refreshed_ip" != "$old_ip" ]; then
+            save_device_ip "$refreshed_ip"
+            player_log "CAST RECOVERY: Google Home IP changed from $old_ip to $DEVICE_IP; retrying command"
+            if command -v timeout >/dev/null 2>&1; then
+                timeout -k 1 "$limit" "$GC" -a "$DEVICE_IP" "$@"
+            else
+                "$GC" -a "$DEVICE_IP" "$@"
+            fi
+            rc=$?
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+                player_log "CAST TIMEOUT: retry command='$*' after ${limit}s (IP $DEVICE_IP)"
+            elif [ "$rc" -ne 0 ]; then
+                player_log "CAST ERROR: retry command='$*' exit=$rc (IP $DEVICE_IP)"
+            fi
+        fi
+        return "$rc"
+    elif [ "$rc" -ne 0 ]; then
+        player_log "CAST ERROR: command='$*' exit=$rc (IP $DEVICE_IP)"
+    fi
+
+    if [ "$rc" -ne 0 ] && discover_cast_ip; then
+        if command -v timeout >/dev/null 2>&1; then
+            timeout -k 1 "$limit" "$GC" -a "$DEVICE_IP" "$@"
+            return $?
+        else
             "$GC" -a "$DEVICE_IP" "$@"
             return $?
         fi
     fi
-
     return "$rc"
 }
+
 cast_play()   { cast_retry load "$1" >/dev/null 2>&1; }
+
+# Send the load request in the background while checking the speaker. Some
+# go-chromecast load calls wait for a response even after Google Home has
+# already started buffering; don't resend a URL just because that CLI timed out.
+cast_play_fast() {
+    local url="$1" load_pid status attempt rc
+    cast_retry load "$url" >/dev/null 2>&1 &
+    load_pid=$!
+
+    for attempt in {1..10}; do
+        if ! kill -0 "$load_pid" 2>/dev/null; then
+            wait "$load_pid"
+            rc=$?
+            if [ "$rc" -eq 0 ]; then return 0; fi
+            break
+        fi
+
+        sleep 1
+        status="$(cast_status)"
+        if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
+            player_log "CAST LOAD ACCEPTED: Google Home is active; skipping duplicate load"
+            # The Cast device has accepted the URL. The CLI may still be
+            # waiting for its own response; leave its bounded timeout in place.
+            return 0
+        fi
+    done
+
+    # One final status check catches a load that became active at the same
+    # moment the command timed out.
+    status="$(cast_status)"
+    if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
+        player_log "CAST LOAD ACCEPTED: Google Home became active after load response"
+        return 0
+    fi
+
+    wait "$load_pid" 2>/dev/null
+    rc=$?
+    return "$rc"
+}
+
 cast_pause()  { cast_retry pause >/dev/null 2>&1; }
 cast_resume() { cast_retry unpause >/dev/null 2>&1; }
 cast_stop()   { cast_retry stop >/dev/null 2>&1; }
@@ -101,59 +232,112 @@ cast_vol() {
 key_of() { echo -n "$1" | md5sum | cut -d' ' -f1; }
 
 build_cache() {
-    local folder="$1"
-    local key=$(key_of "$folder")
-    local out="$CACHE_DIR/songs_${key}.tsv"
-    local rpath="${REMOTE}:${BASE_PATH}/${folder}/"
+    local folder="$1" key out tmp rpath
+    key=$(key_of "$folder")
+    out="$CACHE_DIR/songs_${key}.tsv"
+    tmp="${out}.tmp.$$"
+    rpath="${REMOTE}:${BASE_PATH}/${folder}/"
     [ "$folder" = "$ROOT_LABEL" ] && rpath="${REMOTE}:${BASE_PATH}/"
-    
-    rclone --config "$RCLONE_CFG" lsf "$rpath" --files-only 2>/dev/null | \
-    python3 -c "
-import sys, urllib.parse
-folder = '''$folder'''
-base = '$BASE_URL'
-prefix = '$BASE_PATH'
-root = '''$ROOT_LABEL'''
-for line in sys.stdin:
-    fname = line.rstrip('\n')
-    if not fname: continue
-    ef = urllib.parse.quote(fname, safe='')
-    if folder == root:
-        url = f'{base}/{prefix}/{ef}'
-    else:
-        ec = urllib.parse.quote(folder, safe='')
-        url = f'{base}/{prefix}/{ec}/{ef}'
-    print(f'{fname}\t{url}')
-" > "$out"
-}
 
+    if ! rclone --config "$RCLONE_CFG" lsf "$rpath" --files-only 2>/dev/null | \
+        FOLDER="$folder" BASE_URL="$BASE_URL" BASE_PATH="$BASE_PATH" ROOT_LABEL="$ROOT_LABEL" python3 -c '
+import os, sys, urllib.parse, re
+folder = os.environ["FOLDER"]
+base = os.environ["BASE_URL"]
+prefix = os.environ["BASE_PATH"]
+root = os.environ["ROOT_LABEL"]
+rows = []
+for line in sys.stdin:
+    name = line.rstrip("\n")
+    if not name: continue
+    encoded_name = urllib.parse.quote(name, safe="")
+    if folder == root:
+        url = f"{base}/{prefix}/{encoded_name}"
+    else:
+        encoded_folder = urllib.parse.quote(folder, safe="")
+        url = f"{base}/{prefix}/{encoded_folder}/{encoded_name}"
+    def natural_key(value):
+        return [int(part) if part.isdigit() else part.casefold()
+                for part in re.split(r"(\d+)", value)]
+    rows.append((name, url))
+rows.sort(key=lambda row: natural_key(row[0]))
+for name, url in rows:
+    print(f"{name}\t{url}")
+' > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    mv "$tmp" "$out"
+}
 ensure_cache() {
     local folder="$1" force="$2"
     local out="$CACHE_DIR/songs_$(key_of "$folder").tsv"
     if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt $CACHE_TTL ]; then
-        build_cache "$folder"
+        if ! build_cache "$folder"; then
+            # If the network is down, keep using the last complete cache.
+            [ -s "$out" ] && return 0
+            return 1
+        fi
     fi
+    return 0
 }
 
 cmd_folders() {
     local out="$CACHE_DIR/folders.txt" force="$1"
-    if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt $CACHE_TTL ]; then
-        rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --dirs-only 2>/dev/null | sed 's|/$||' > "$out"
-        local rson=$(rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --files-only 2>/dev/null | head -1)
-        [ -n "$rson" ] && sed -i "1i $ROOT_LABEL" "$out"
+    if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt "$CACHE_TTL" ]; then
+        local dirs_tmp="${out}.dirs.$$" files_tmp="${out}.files.$$" sorted_tmp="${out}.sorted.$$"
+        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --dirs-only 2>/dev/null > "$dirs_tmp"; then
+            rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
+            [ -f "$out" ] && cat "$out"
+            return 0
+        fi
+        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --files-only 2>/dev/null > "$files_tmp"; then
+            rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
+            [ -f "$out" ] && cat "$out"
+            return 0
+        fi
+        sed -i 's|/$||' "$dirs_tmp"
+        sort -f -V "$dirs_tmp" > "$sorted_tmp"
+        if [ -s "$files_tmp" ]; then
+            { printf '%s\n' "$ROOT_LABEL"; cat "$sorted_tmp"; } > "${out}.tmp.$$"
+        else
+            cat "$sorted_tmp" > "${out}.tmp.$$"
+        fi
+        mv "${out}.tmp.$$" "$out"
+        rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
     fi
     cat "$out"
+}
+
+cmd_playlist() {
+    local folder="$1"
+    ensure_cache "$folder" "$2" || return 1
+    python3 -c '
+import json,sys
+rows=[]
+with open(sys.argv[1], encoding="utf-8") as f:
+    for index,line in enumerate(f):
+        parts=line.rstrip("\n").split("\t",1)
+        if len(parts)==2:
+            rows.append({"index":index,"name":parts[0],"url":parts[1]})
+print(json.dumps(rows, ensure_ascii=False))
+' "$CACHE_DIR/songs_$(key_of "$folder").tsv"
 }
 
 cmd_songs() { ensure_cache "$1" "$2"; cut -f1 "$CACHE_DIR/songs_$(key_of "$1").tsv"; }
 cmd_urls()  { ensure_cache "$1" "$2"; cut -f2 "$CACHE_DIR/songs_$(key_of "$1").tsv"; }
 
 cmd_search() {
-    local out="$CACHE_DIR/all.txt"
+    local out="$CACHE_DIR/all.txt" tmp="${CACHE_DIR}/all.txt.tmp.$$"
     if [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt 1800 ]; then
-        rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --recursive --files-only 2>/dev/null > "$out"
+        if rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --recursive --files-only 2>/dev/null > "$tmp"; then
+            mv "$tmp" "$out"
+        else
+            rm -f "$tmp"
+            [ -f "$out" ] || return 1
+        fi
     fi
-    grep -i -- "$1" "$out"
+    grep -iF -- "$1" "$out"
 }
 
 
@@ -169,12 +353,11 @@ cmd_battery() {
 
 set_device_ip() {
     local newip="$1"
-    if ! echo "$newip" | grep -qE '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'; then
-        echo "ERROR: invalid IP"
+    if ! python3 -c 'import ipaddress,sys; ip=ipaddress.ip_address(sys.argv[1]); assert ip.version == 4 and ip.is_private' "$newip" >/dev/null 2>&1; then
+        echo "ERROR: enter a valid private IPv4 address"
         return 1
     fi
-    echo "$newip" > "$STATE_DIR/device_ip"
-    sed -i "s/^DEVICE_IP=.*/DEVICE_IP=\"$newip\"/" "$0"
+    save_device_ip "$newip"
     echo "IP set to $newip"
 }
 
@@ -205,149 +388,251 @@ cmd_duration() {
 set_playing() { echo "$1" > "$PLAYING_FILE"; }
 get_playing() { cat "$PLAYING_FILE" 2>/dev/null || echo "0"; }
 get_volume()  { cat "$VOLUME_FILE" 2>/dev/null || echo "60"; }
-set_volume()  { echo "$1" > "$VOLUME_FILE"; cast_vol "$1"; }
+set_volume() {
+    local value="$1"
+    if ! [[ "$value" =~ ^[0-9]+$ ]] || [ "$value" -lt 0 ] || [ "$value" -gt 100 ]; then
+        echo "ERROR: volume must be a whole number from 0 to 100" >&2
+        return 2
+    fi
+    if cast_vol "$value"; then
+        printf '%s\n' "$value" > "$VOLUME_FILE"
+        echo "Volume set to ${value}%"
+    else
+        echo "ERROR: Google Home volume update failed; saved volume was not changed" >&2
+        return 1
+    fi
+}
 
+# Count navigation presses instead of touch flags, which collapse rapid taps.
+request_control() {
+    local file="$1" lock="${1}.lock" owner n tries=0
+    while ! mkdir "$lock" 2>/dev/null; do
+        owner=$(cat "$lock/pid" 2>/dev/null)
+        if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$lock" 2>/dev/null; continue; fi
+        tries=$((tries+1)); [ "$tries" -gt 200 ] && return 1
+        sleep 0.01
+    done
+    printf '%s\n' "$$" > "$lock/pid"
+    n=$(cat "$file" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    printf '%s\n' "$((n+1))" > "${file}.tmp.$$"
+    mv "${file}.tmp.$$" "$file"
+    rm -f "$lock/pid"
+    rmdir "$lock" 2>/dev/null
+}
+has_control() {
+    local n
+    n=$(cat "$1" 2>/dev/null)
+    [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ]
+}
+consume_control() {
+    local file="$1" lock="${1}.lock" owner n result=1 tries=0
+    while ! mkdir "$lock" 2>/dev/null; do
+        owner=$(cat "$lock/pid" 2>/dev/null)
+        if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$lock" 2>/dev/null; continue; fi
+        tries=$((tries+1)); [ "$tries" -gt 100 ] && return 1
+        sleep 0.01
+    done
+    printf '%s\n' "$$" > "$lock/pid"
+    n=$(cat "$file" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    if [ "$n" -gt 0 ]; then
+        n=$((n-1))
+        printf '%s\n' "$n" > "${file}.tmp.$$"
+        mv "${file}.tmp.$$" "$file"
+        result=0
+    fi
+    rm -f "$lock/pid"
+    rmdir "$lock" 2>/dev/null
+    return "$result"
+}
 kill_loop() {
-    [ -f "$LOOP_PID_FILE" ] || return
-    local pid=$(cat "$LOOP_PID_FILE" 2>/dev/null)
-    kill "$pid" 2>/dev/null
-    pkill -P "$pid" 2>/dev/null
+    local pid=""
+    if [ -f "$LOOP_PID_FILE" ]; then
+        pid=$(cat "$LOOP_PID_FILE" 2>/dev/null)
+        [ -n "$pid" ] && kill "$pid" 2>/dev/null
+        [ -n "$pid" ] && pkill -P "$pid" 2>/dev/null
+    fi
     rm -f "$LOOP_PID_FILE" "$SIG_NEXT" "$SIG_PREV" "$SIG_STOP" "$PAUSED_FILE"
 }
 
 run_loop() {
-    # Only rediscover if we don't already have a saved IP.
-    # cast_retry() will rediscover on the fly if a cast command fails.
-    if [ ! -s "$STATE_DIR/device_ip" ]; then
-        auto_detect_ip
-    fi
-    local folder="$1" start="$2"
-    ensure_cache "$folder"
+    local folder="$1" start="$2" single="${3:-0}" no_queue="${4:-0}"
+    ensure_cache "$folder" || {
+        player_log "ERROR: Could not refresh song list for folder: $folder"
+        set_playing 0
+        return 1
+    }
     local tsv="$CACHE_DIR/songs_$(key_of "$folder").tsv"
+    [ -s "$tsv" ] || { set_playing 0; return 0; }
     mapfile -t lines < "$tsv"
-    local is_random=0
-    if [ "$start" = "random" ]; then
-        is_random=1
-        start=0
-        # Shuffle the whole list so songs don't repeat until all are played
-        mapfile -t lines < <(printf '%s\n' "${lines[@]}" | shuf)
-    fi
+    local -a display_indices=()
     local total=${#lines[@]}
-    [ "$total" -eq 0 ] && { set_playing 0; return; }
-    
-    rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
-    local i=$start
-    
+
+    # Shuffle exactly once, retaining original indexes for correct UI highlighting.
+    if [ "$start" = "random" ]; then
+        local -a original_lines=() order=()
+        original_lines=("${lines[@]}")
+        mapfile -t order < <(shuf -i 0-$((total-1)))
+        lines=()
+        for original_index in "${order[@]}"; do
+            lines+=("${original_lines[$original_index]}")
+            display_indices+=("$original_index")
+        done
+        start=0
+    else
+        for ((n=0; n<total; n++)); do display_indices+=("$n"); done
+    fi
+    [ "$total" -eq 0 ] && { set_playing 0; return 0; }
+    [[ "$start" =~ ^[0-9]+$ ]] || start=0
+    [ "$start" -lt "$total" ] || { set_playing 0; return 0; }
+
+    rm -f "$SIG_STOP"
+    local i="$start"
     while [ "$i" -ge 0 ] && [ "$i" -lt "$total" ]; do
-        if [ "$is_random" -eq 1 ]; then
-            # Pick a random index for the next song
-            i=$(( RANDOM % total ))
+        if [ -f "$SIG_STOP" ]; then
+            rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
+            cast_stop; set_playing 0; return 0
         fi
-        if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; set_playing 0; return; fi
-        if [ -f "$SIG_NEXT" ]; then 
-            rm -f "$SIG_NEXT"; cast_stop; sleep 1; i=$((i+1)); continue
+        if consume_control "$SIG_NEXT"; then
+            player_log "NEXT consumed before track start; moving from index $i to $((i+1))"
+            i=$((i+1)); continue
         fi
-        if [ -f "$SIG_PREV" ]; then 
-            rm -f "$SIG_PREV"; cast_stop; sleep 1
-            if [ "$is_random" -eq 1 ]; then continue; else i=$((i-1)); [ "$i" -lt 0 ] && i=0; continue; fi
+        if consume_control "$SIG_PREV"; then
+            local old_i="$i"
+            i=$((i-1)); [ "$i" -lt 0 ] && i=0
+            player_log "PREVIOUS consumed before track start; moving from index $old_i to $i"
+            continue
         fi
 
-        # Do not start another song while paused.
         while [ -f "$PAUSED_FILE" ]; do
             [ -f "$SIG_STOP" ] && break
+            if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then break; fi
             sleep 1
         done
+        [ -f "$SIG_STOP" ] && continue
+        if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then continue; fi
 
-        local name=$(echo "${lines[$i]}" | cut -f1)
-        local url=$(echo "${lines[$i]}" | cut -f2)
-        
-        echo "$folder" > "$FOLDER_FILE"; echo "$i" > "$INDEX_FILE"; echo "$name" > "$FILE_FILE"
+        local entry name url
+        entry="${lines[$i]}"
+        name=$(printf '%s' "$entry" | cut -f1)
+        url=$(printf '%s' "$entry" | cut -f2-)
+        if [ -z "$name" ] || [ -z "$url" ]; then
+            echo "[$(date '+%H:%M:%S')] Invalid playlist entry at index $i" >> "$STATE_DIR/loop.log"
+            i=$((i+1)); continue
+        fi
+
+        printf '%s\n' "$folder" > "$FOLDER_FILE"
+        printf '%s\n' "${display_indices[$i]}" > "$INDEX_FILE"
+        printf '%s\n' "$name" > "$FILE_FILE"
         set_playing 1
-        
         rm -f "$PAUSED_FILE"
+        player_log "NOW PLAYING [$((i+1))/$total] folder='$folder' track='$name'"
+        player_log "CAST LOAD: sending track to Google Home"
 
-        echo "[$(date '+%H:%M:%S')] Playing [$((i+1))/$total]: $name" >> "$STATE_DIR/loop.log"
-        cast_play "$url"
-
-        # Short startup grace period for the speaker.
-        sleep 3
-
-        # Poll more frequently to detect track completion sooner.
-        local miss=0
-        while true; do
-            # Check for skip buttons
-            if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; cast_stop; set_playing 0; return; fi
-            if [ -f "$SIG_NEXT" ]; then 
-                rm -f "$SIG_NEXT"; cast_stop; sleep 1; i=$((i+1)); break
-            fi
-            if [ -f "$SIG_PREV" ]; then 
-                rm -f "$SIG_PREV"; cast_stop; sleep 1
-                if [ "$is_random" -eq 1 ]; then break; else i=$((i-1)); [ "$i" -lt 0 ] && i=0; break; fi
-            fi
-            
-            # Check if it's actually playing. 
-            # We require 4 'misses' (12 seconds of silence) before skipping.
-            # This prevents skipping if the speaker buffers.
-            if is_playing; then 
-                miss=0 
-            else
-                miss=$((miss+1))
-                if [ -f "$PAUSED_FILE" ]; then
-                    miss=0
-                    sleep 1
-                    continue
-                fi
-                if [ "$miss" -ge 4 ]; then 
-                    i=$((i+1)); break
-                fi
-            fi
-            sleep 1
-        done
-    done
-    
-    # Queue check — folders first, then individual songs
-    qfile="$STATE_DIR/queue.txt"
-    if [ -f "$qfile" ]; then
-        sed -i '1d' "$qfile"
-        if [ -s "$qfile" ]; then
-            local next_folder=$(head -1 "$qfile")
-            if [ -n "$next_folder" ]; then
-                run_loop "$next_folder" 0
-                return
+        if ! cast_play_fast "$url"; then
+            player_log "CAST LOAD WARNING: '$name' did not become active; retrying once"
+            if ! cast_play_fast "$url"; then
+                player_log "CAST LOAD FAILED TWICE: $name"
+                i=$((i+1)); [ "$single" = "1" ] && break
+                continue
             fi
         fi
+
+        local seen_active=0 misses=0 startup_checks=0 load_retries=0 status
+        while true; do
+            if [ -f "$SIG_STOP" ]; then
+                rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
+                cast_stop; set_playing 0; return 0
+            fi
+            if consume_control "$SIG_NEXT"; then
+                local old_i="$i"
+                i=$((i+1))
+                player_log "NEXT received during playback: index $old_i -> $i"
+                if [ "$i" -ge "$total" ]; then
+                    player_log "NEXT: end of playlist reached; stopping Google Home"
+                    cast_stop
+                fi
+                break
+            fi
+            if consume_control "$SIG_PREV"; then
+                local old_i="$i"
+                i=$((i-1)); [ "$i" -lt 0 ] && i=0
+                player_log "PREVIOUS received during playback: index $old_i -> $i"
+                break
+            fi
+            if [ -f "$PAUSED_FILE" ]; then sleep 1; continue; fi
+
+            status="$(cast_status)"
+            if [ -z "$status" ]; then
+                player_log "CAST STATUS: empty response; waiting for Google Home"
+            elif printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
+                seen_active=1; misses=0; startup_checks=0
+            elif [ "$seen_active" -eq 1 ]; then
+                misses=$((misses+1))
+                if [ "$misses" -ge 6 ]; then i=$((i+1)); break; fi
+            else
+                startup_checks=$((startup_checks+1))
+                if [ "$startup_checks" -ge 15 ]; then
+                    load_retries=$((load_retries+1))
+                    if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                        startup_checks=0
+                    else
+                        player_log "PLAYBACK ERROR: track never became active after retries: $name"
+                        i=$((i+1)); break
+                    fi
+                fi
+            fi
+            sleep 2
+        done
+        [ "$single" = "1" ] && break
+    done
+
+    # Scheduled playback must stay inside its selected folder/song.
+    # Do not hand off to manual folder/song queues when this run completes.
+    if [ "$no_queue" = "1" ]; then
+        player_log "SCHEDULE PLAYBACK COMPLETE: queue handoff suppressed"
+        set_playing 0
+        return 0
     fi
-    # Individual song queue: "folder<TAB>index"
-    qsfile="$STATE_DIR/queue_songs.txt"
-    if [ -f "$qsfile" ] && [ -s "$qsfile" ]; then
-        local entry=$(head -1 "$qsfile")
+
+    local qfile="$STATE_DIR/queue.txt"
+    if [ -s "$qfile" ]; then
+        local next_folder
+        next_folder=$(head -1 "$qfile")
+        sed -i '1d' "$qfile"
+        if [ -n "$next_folder" ]; then run_loop "$next_folder" 0; return; fi
+    fi
+
+    local qsfile="$STATE_DIR/queue_songs.txt"
+    if [ -s "$qsfile" ]; then
+        local queued entry_folder entry_index
+        queued=$(head -1 "$qsfile")
         sed -i '1d' "$qsfile"
-        local qfolder=$(printf '%s' "$entry" | cut -f1)
-        local qidx=$(printf '%s' "$entry" | cut -f2)
-        if [ -n "$qfolder" ] && [ -n "$qidx" ]; then
-            run_loop "$qfolder" "$qidx"
+        entry_folder=$(printf '%s' "$queued" | cut -f1)
+        entry_index=$(printf '%s' "$queued" | cut -f2)
+        if [ -n "$entry_folder" ] && [[ "$entry_index" =~ ^[0-9]+$ ]]; then
+            run_loop "$entry_folder" "$entry_index" 1
             return
         fi
     fi
     set_playing 0
 }
-
 case "$1" in
     folders)     cmd_folders "$2" ;;
     songs)       cmd_songs "$2" "$3" ;;
+    playlist)    cmd_playlist "$2" "$3" ;;
     urls)        cmd_urls "$2" "$3" ;;
     search)      cmd_search "$2" ;;
     play-one)    
         kill_loop
-        echo "$2" > "$STATE_DIR/queue.txt"
+        : > "$STATE_DIR/queue.txt"
         setsid bash "$0" _run "$2" "$3" >/dev/null 2>&1 < /dev/null & echo $! > "$LOOP_PID_FILE" 
         ;;
     play-folder) 
         kill_loop
-        echo "$2" > "$STATE_DIR/queue.txt"
+        : > "$STATE_DIR/queue.txt"
         setsid bash "$0" _run "$2" 0 >/dev/null 2>&1 < /dev/null & echo $! > "$LOOP_PID_FILE" 
         ;;
-    _run)        run_loop "$2" "$3" ;;
+    _run)        run_loop "$2" "$3" "${4:-0}" ;;
     _loop)       run_loop "$2" 0 ;;
     _multi)      
         while IFS= read -r fld; do
@@ -355,8 +640,12 @@ case "$1" in
             run_loop "$fld" 0
         done < "$2"
         ;;
-    next)        touch "$SIG_NEXT"; echo "next requested" ;;
-    prev)        touch "$SIG_PREV"; echo "prev requested" ;;
+    next)
+        if request_control "$SIG_NEXT"; then player_log "CONTROL REQUEST: NEXT button/command received"; echo "next requested"; else player_log "CONTROL ERROR: could not queue NEXT"; echo "next request failed"; exit 1; fi
+        ;;
+    prev)
+        if request_control "$SIG_PREV"; then player_log "CONTROL REQUEST: PREVIOUS button/command received"; echo "prev requested"; else player_log "CONTROL ERROR: could not queue PREVIOUS"; echo "prev request failed"; exit 1; fi
+        ;;
     pause)
         cast_pause
         set_playing 0
@@ -376,10 +665,11 @@ case "$1" in
     stop)        cast_stop; set_playing 0; touch "$SIG_STOP" ;;
     queue)       cat "$STATE_DIR/queue.txt" 2>/dev/null || echo "" ;;
     setvol)      set_volume "$2" ;;
+    getvol)      cast_retry volume ;;
     setip)       set_device_ip "$2" ;;
-    getip)       auto_detect_ip; [ -n "$DEVICE_IP" ] && echo "$DEVICE_IP" ;;
+    getip)       get_device_ip ;;
     duration)    cmd_duration "$2" ;;
-    clear-queue) rm -f "$STATE_DIR/queue.txt" ;;
+    clear-queue) rm -f "$STATE_DIR/queue.txt" "$STATE_DIR/queue_songs.txt" "$STATE_DIR/day_queue.txt" ;;
     battery)     cmd_battery ;;
     status)
         echo "folder: $(cat "$FOLDER_FILE")"
@@ -398,19 +688,27 @@ case "$1" in
         total=${#lines[@]}
         [ "$total" -eq 0 ] && { set_playing 0; exit 0; }
         
-        rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
+        rm -f "$SIG_STOP"
         i=0
         while [ "$i" -ge 0 ] && [ "$i" -lt "$total" ]; do
             if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; cast_stop; set_playing 0; exit 0; fi
-            if [ -f "$SIG_NEXT" ]; then rm -f "$SIG_NEXT"; cast_stop; sleep 1; i=$((i+1)); continue; fi
-            if [ -f "$SIG_PREV" ]; then rm -f "$SIG_PREV"; cast_stop; sleep 1; i=$((i-1)); [ "$i" -lt 0 ] && i=0; continue; fi
+            if consume_control "$SIG_NEXT"; then
+                i=$((i+1))
+                [ "$i" -ge "$total" ] && cast_stop
+                continue
+            fi
+            if consume_control "$SIG_PREV"; then
+                i=$((i-1)); [ "$i" -lt 0 ] && i=0
+                continue
+            fi
 
             while [ -f "$PAUSED_FILE" ]; do
                 [ -f "$SIG_STOP" ] && break
-                [ -f "$SIG_NEXT" ] && { rm -f "$PAUSED_FILE"; break; }
-                [ -f "$SIG_PREV" ] && { rm -f "$PAUSED_FILE"; break; }
+                if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then break; fi
                 sleep 1
             done
+            if [ -f "$SIG_STOP" ]; then continue; fi
+            if has_control "$SIG_NEXT" || has_control "$SIG_PREV"; then continue; fi
 
             entry="${lines[$i]}"
             fld=$(printf '%s' "$entry" | cut -f1)
@@ -423,28 +721,51 @@ case "$1" in
 
             echo "[$(date '+%H:%M:%S')] DayAll [$((i+1))/$total]: $name" >> "$STATE_DIR/loop.log"
             
-            # Use cast_retry with content-type
-            if ! cast_play "$url"; then
-                echo "[$(date '+%H:%M:%S')] Cast failed. Retrying in 3s..." >> "$STATE_DIR/loop.log"
-                sleep 3
-                cast_play "$url"
+            if ! cast_play_fast "$url"; then
+                player_log "DAY QUEUE LOAD WARNING: '$name' did not become active; retrying once"
+                if ! cast_play_fast "$url"; then
+                    player_log "DAY QUEUE LOAD FAILED TWICE: $name"
+                    i=$((i+1))
+                    continue
+                fi
             fi
 
-            sleep 3 # Grace period for buffer
-            miss=0
+            seen_active=0; misses=0; startup_checks=0; load_retries=0; status=""
             while true; do
-                if [ -f "$SIG_STOP" ]; then rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"; cast_stop; set_playing 0; exit 0; fi
-                if [ -f "$SIG_NEXT" ]; then rm -f "$SIG_NEXT"; cast_stop; sleep 1; i=$((i+1)); break; fi
-                if [ -f "$SIG_PREV" ]; then rm -f "$SIG_PREV"; cast_stop; sleep 1; i=$((i-1)); [ "$i" -lt 0 ] && i=0; break; fi
-                
-                if is_playing; then 
-                    miss=0 
-                else
-                    miss=$((miss+1))
-                    if [ -f "$PAUSED_FILE" ]; then miss=0; sleep 1; continue; fi
-                    if [ "$miss" -ge 4 ]; then i=$((i+1)); break; fi
+                if [ -f "$SIG_STOP" ]; then
+                    rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
+                    cast_stop; set_playing 0; exit 0
                 fi
-                sleep 1
+                if consume_control "$SIG_NEXT"; then
+                    i=$((i+1))
+                    [ "$i" -ge "$total" ] && cast_stop
+                    break
+                fi
+                if consume_control "$SIG_PREV"; then
+                    i=$((i-1)); [ "$i" -lt 0 ] && i=0
+                    break
+                fi
+                if [ -f "$PAUSED_FILE" ]; then sleep 1; continue; fi
+
+                status="$(cast_status)"
+                if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
+                    seen_active=1; misses=0; startup_checks=0
+                elif [ "$seen_active" -eq 1 ]; then
+                    misses=$((misses+1))
+                    if [ "$misses" -ge 6 ]; then i=$((i+1)); break; fi
+                else
+                    startup_checks=$((startup_checks+1))
+                    if [ "$startup_checks" -ge 15 ]; then
+                        load_retries=$((load_retries+1))
+                        if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                            startup_checks=0
+                        else
+                            echo "[$(date '+%H:%M:%S')] Day queue track never became active: $name" >> "$STATE_DIR/loop.log"
+                            i=$((i+1)); break
+                        fi
+                    fi
+                fi
+                sleep 2
             done
         done
         rm -f "$DAYQ"

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0a0e14">
-<title>Devotional Player</title>
+<title>Hall Music Player</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0a0e14;--surface:#131820;--surface-2:#1a2029;--surface-3:#232a35;--border:#1f2731;--border-hi:#2d3743;--text:#e8eef5;--text-dim:#8b95a5;--text-mute:#5a6472;--accent:#22d67e;--accent-dim:#16874f;--accent-glow:rgba(34,214,126,0.15);--purple:#8b6eff;--purple-dim:#5c4ab0;--red:#ef4444;--radius:14px;--radius-sm:10px;}
@@ -86,7 +86,7 @@ body::before{content:'';position:fixed;top:0;left:0;right:0;height:400px;backgro
 .ip-sub{font-size:13px;color:var(--text-dim);margin-bottom:20px;}
 .ip-actions{display:flex;gap:8px;}
 .ip-actions button{flex:1;border:0;padding:12px;border-radius:10px;font-weight:600;font-size:14px;cursor:pointer;}
-.toast{position:fixed;top:80px;left:50%;transform:translateX(-50%);background:var(--surface-3);border:1px solid var(--border-hi);padding:12px 20px;border-radius:12px;font-weight:600;opacity:0;transition:all .3s;pointer-events:none;z-index:999;}
+.toast{position:fixed;top:80px;left:50%;transform:translateX(-50%);background:var(--surface-3);border:1px solid var(--border-hi);padding:12px 20px;border-radius:12px;font-weight:600;opacity:0;transition:all .3s;pointer-events:none;z-index:999;max-width:calc(100vw - 32px);white-space:normal;overflow-wrap:anywhere;text-align:center;}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 
 .progress-bar-container{ display: none; width: 100%; height: 6px; background: var(--surface-3); border-radius: 3px; margin-bottom: 8px; cursor: pointer; position: relative; }
@@ -142,22 +142,148 @@ html, body { width: 100%; max-width: 100vw; overflow-x: hidden; }
   display: none; z-index: 1000; cursor: pointer;
 }
 </style>
+<style id="premium-player-refresh">
+:root{
+  --bg:#080b12;--surface:#111722;--surface-2:#182131;--surface-3:#222d40;
+  --border:rgba(160,178,205,.13);--border-hi:rgba(160,178,205,.25);
+  --text:#f4f7fc;--text-dim:#a4b0c2;--text-mute:#718096;
+  --accent:#55e6a5;--accent-dim:#239d70;--accent-glow:rgba(85,230,165,.17);
+  --purple:#a78bfa;--purple-dim:#7056c8;--red:#fb7185;--radius:18px;--radius-sm:12px;
+}
+body{
+  background:
+    radial-gradient(ellipse at 12% -8%,rgba(88,101,242,.16),transparent 36%),
+    radial-gradient(ellipse at 88% 4%,rgba(42,205,148,.10),transparent 32%),
+    var(--bg);
+  letter-spacing:.01em;
+}
+body::before{height:480px;background:radial-gradient(ellipse at top,rgba(85,230,165,.07),transparent 68%);}
+.topbar{
+  background:rgba(8,11,18,.82);border-bottom-color:rgba(170,190,220,.12);
+  box-shadow:0 10px 35px rgba(0,0,0,.18);
+}
+.topbar-inner::before{
+  content:"HALL MUSIC";display:block;white-space:nowrap;margin-right:8px;
+  color:var(--text);font-size:12px;font-weight:800;letter-spacing:.16em;
+}
+.mode-switch{background:rgba(255,255,255,.045);border:1px solid var(--border);border-radius:13px;padding:3px;}
+.mode-switch button{border-radius:10px;transition:background .2s ease,color .2s ease,transform .2s ease;}
+.mode-switch button.active{box-shadow:0 4px 16px rgba(0,0,0,.22);}
+.container{max-width:980px;padding-left:18px;padding-right:18px;}
+.search-wrap{background:rgba(255,255,255,.045);border:1px solid var(--border-hi);border-radius:15px;overflow:hidden;}
+.search-input{background:transparent;}
+.folder,.day-card{
+  background:linear-gradient(145deg,rgba(24,33,49,.96),rgba(15,21,32,.96));
+  border:1px solid var(--border);border-radius:18px;
+  box-shadow:0 8px 26px rgba(0,0,0,.12);transition:border-color .2s ease,transform .2s ease,box-shadow .2s ease;
+}
+.folder:active,.day-card:active{transform:scale(.995);}
+.folder:hover,.day-card:hover{border-color:var(--border-hi);}
+.folder-icon,.day-icon{background:linear-gradient(145deg,#26354a,#1b2638);border:1px solid rgba(255,255,255,.06);border-radius:14px;}
+.folder-actions .fa-btn,.day-play-all,.icon-btn,.ctrl,.vol-btn{
+  transition:transform .16s ease,filter .16s ease,background .16s ease;
+}
+.folder-actions .fa-btn:active,.day-play-all:active,.icon-btn:active,.ctrl:active,.vol-btn:active{transform:scale(.94);}
+.player{
+  background:linear-gradient(155deg,rgba(25,36,53,.98),rgba(12,17,27,.98));
+  border:1px solid var(--border-hi);border-radius:24px;
+  box-shadow:0 18px 55px rgba(0,0,0,.32),inset 0 1px rgba(255,255,255,.04);
+  overflow:hidden;
+}
+.now-playing{padding:20px 18px;}
+.np-art{
+  border:1px solid rgba(255,255,255,.1);
+  box-shadow:0 12px 30px rgba(0,0,0,.28);
+}
+.ctrl.main{box-shadow:0 7px 24px var(--accent-glow);}
+.progress-bar-container{background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden;}
+.progress-bar-fill{border-radius:99px;}
+.ip-box{background:linear-gradient(145deg,#1b2638,#101722);border:1px solid var(--border-hi);border-radius:22px;box-shadow:0 25px 80px rgba(0,0,0,.5);}
+.toast{backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--border-hi);box-shadow:0 12px 35px rgba(0,0,0,.3);}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
+@media(max-width:520px){
+  .topbar-inner::before{font-size:10px;letter-spacing:.1em;margin-right:2px;}
+  .topbar-inner{gap:6px;}
+  .container{padding-left:12px;padding-right:12px;}
+  .now-playing{padding:16px 14px;}
+}
+@media(max-width:390px){.topbar-inner::before{display:none;}}
+</style>
+<style id="sidebar-and-scheduler">
+:root{--sidebar-w:224px}
+.app-sidebar{position:fixed;z-index:120;left:0;top:0;bottom:0;width:var(--sidebar-w);padding:22px 14px;background:rgba(12,18,29,.97);border-right:1px solid var(--border);backdrop-filter:blur(22px);display:flex;flex-direction:column;gap:8px}
+.sidebar-brand{padding:8px 10px 22px;font-size:13px;font-weight:900;letter-spacing:.16em}
+.sidebar-label{padding:10px 10px 4px;color:var(--text-mute);font-size:10px;font-weight:800;letter-spacing:.14em}
+.side-link{width:100%;text-align:left;padding:12px 13px;border:1px solid transparent;border-radius:12px;background:transparent;color:var(--text-dim);font:600 13px Inter,sans-serif;cursor:pointer}
+.side-link.active,.side-link:hover{background:rgba(85,230,165,.1);border-color:rgba(85,230,165,.18);color:var(--accent)}
+.sidebar-spacer{flex:1}
+.sidebar-note{font-size:11px;color:var(--text-mute);padding:10px}
+.sidebar-toggle{display:none}
+.sidebar-shade{display:none}
+.container{margin-left:var(--sidebar-w)!important;width:calc(100% - var(--sidebar-w))!important;max-width:980px!important;padding:0 22px!important}
+.topbar{margin-left:var(--sidebar-w);padding-left:8px}
+.schedule-view{display:none;padding:0 0 30px}
+.schedule-view.active{display:block}
+.schedule-panel{background:linear-gradient(145deg,rgba(24,33,49,.96),rgba(15,21,32,.96));border:1px solid var(--border);border-radius:18px;padding:18px;margin-bottom:14px}
+.schedule-title{font-size:21px;font-weight:800;margin-bottom:5px}
+.schedule-hint{color:var(--text-dim);font-size:12px;margin-bottom:16px}
+.schedule-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.schedule-form label{display:flex;flex-direction:column;gap:6px;color:var(--text-dim);font-size:12px}
+.schedule-form select,.schedule-form input{width:100%;min-height:44px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border-hi);color:var(--text);font:inherit}
+.schedule-submit{grid-column:1/-1;border:0;border-radius:11px;padding:13px;background:var(--accent);color:#07130d;font-weight:800}
+.timed-rule{display:flex;align-items:center;gap:10px;padding:13px 0;border-bottom:1px solid var(--border)}
+.timed-rule:last-child{border-bottom:0}
+.rule-main{flex:1;min-width:0}
+.rule-time{font-size:17px;font-weight:800;color:var(--accent)}
+.rule-desc{font-size:12px;color:var(--text-dim);overflow-wrap:anywhere}
+.rule-actions{display:flex;gap:6px;align-items:center}
+.rule-actions button{border:1px solid var(--border);background:var(--surface-3);color:var(--text);border-radius:9px;padding:8px;font-size:12px}
+.rule-actions button.delete{color:var(--red)}
+@media(max-width:800px){
+ .app-sidebar{transform:translateX(-105%);transition:transform .22s ease;box-shadow:20px 0 55px rgba(0,0,0,.4)}
+ body.sidebar-open .app-sidebar{transform:translateX(0)}
+ .sidebar-shade{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:110;opacity:0;pointer-events:none;transition:opacity .2s}
+ body.sidebar-open .sidebar-shade{opacity:1;pointer-events:auto}
+ .sidebar-toggle{display:flex;flex-shrink:0}
+ .container{margin-left:0!important;width:100%!important;padding:0 12px!important}
+ .topbar{margin-left:0;padding-left:0}
+ .topbar-inner{justify-content:flex-start;overflow-x:auto}
+ .topbar-inner::before{display:none}
+ .schedule-form{grid-template-columns:1fr}
+}
+</style>
 </head><body>
+
+<div class="sidebar-shade" onclick="closeSidebar()"></div>
+<aside class="app-sidebar" id="app-sidebar">
+  <div class="sidebar-brand">HALL MUSIC</div>
+  <div class="sidebar-label">PLAYER</div>
+  <button class="side-link active" id="nav-days" onclick="switchView('days');closeSidebar()">📅 &nbsp; Day Collections</button>
+  <button class="side-link" id="nav-folders" onclick="switchView('folders');closeSidebar()">🎵 &nbsp; Music Library</button>
+  <button class="side-link" id="nav-timed" onclick="openTimedSchedule();closeSidebar()">⏰ &nbsp; Scheduled Playback</button>
+  <button class="side-link" id="admin-mode-btn" onclick="toggleAdminMode()">🔐 &nbsp; Admin Mode</button>
+  <div class="sidebar-spacer"></div>
+  <div class="sidebar-label">DEVICE</div>
+  <button class="side-link" onclick="openQueueModal();closeSidebar()">📋 &nbsp; Play Queue</button>
+  <button class="side-link" id="nav-ip" onclick="openIPModal();closeSidebar()">⚙️ &nbsp; IP Change</button>
+  <div class="sidebar-note">Scheduled playback runs on the phone server, even when this page is closed.</div>
+</aside>
 
 <div class="topbar">
   <div class="topbar-inner">
+    <button class="icon-btn sidebar-toggle" onclick="toggleSidebar()" aria-label="Open menu">☰</button>
     <div class="mode-switch">
       <button id="mode-hall" onclick="setMode('hall')" class="active">🔊 <span class="lbl">Hall</span></button>
       <button id="mode-phone" onclick="setMode('phone')">📱 <span class="lbl">Phone</span></button>
     </div>
     <div class="mode-switch" style="margin-left:8px;">
       <button id="view-days" onclick="switchView('days')" class="active">📅 Days</button>
-      <button id="view-folders" onclick="promptAdmin()">📁 Folders</button>
+      <button id="view-folders" onclick="switchView('folders')">📁 Folders</button>
     </div>
     <div style="display:flex; gap:6px; align-items:center;">
       <div class="battery" id="battery-badge"><span id="bat-icon">🔋</span><span id="bat-pct">--%</span></div>
       <button class="icon-btn" id="queue-btn" onclick="openQueueModal()" title="Play Queue">📋</button>
-      <button class="icon-btn" id="ip-btn" onclick="openIPModal()" title="Speaker IP">⚙️</button>
+      <button class="icon-btn" id="ip-btn" onclick="openIPModal()" title="IP Change">⚙️</button>
       <button class="icon-btn" id="langbtn" onclick="toggleLang()">ಕನ</button>
     </div>
   </div>
@@ -171,6 +297,31 @@ html, body { width: 100%; max-width: 100vw; overflow-x: hidden; }
   </div>
   <div id="list"></div>
   <div id="days-view" class="days-view" style="display:none;"></div>
+  <section id="timed-view" class="schedule-view">
+    <div class="schedule-panel">
+      <div class="schedule-title">Scheduled Playback</div>
+      <div class="schedule-hint">Choose a day, time and song. At that time, the speaker will stop the current song and start this selection. Uses India time (IST).</div>
+      <div class="schedule-form">
+        <label>Day
+          <select id="rule-day"><option value="everyday">Every day</option><option value="monday">Monday</option><option value="tuesday">Tuesday</option><option value="wednesday">Wednesday</option><option value="thursday">Thursday</option><option value="friday">Friday</option><option value="saturday">Saturday</option><option value="sunday">Sunday</option></select>
+        </label>
+        <label>Time (IST)
+          <input id="rule-time" type="time" value="06:00">
+        </label>
+        <label>Folder
+          <select id="rule-folder" onchange="loadRuleSongs()"><option value="">Loading folders...</option></select>
+        </label>
+        <label>Play
+          <select id="rule-song"><option value="folder">Entire folder, from the first song</option></select>
+        </label>
+        <button class="schedule-submit" onclick="addTimedRule()">＋ Add Schedule</button>
+      </div>
+    </div>
+    <div class="schedule-panel">
+      <div class="schedule-title">Your schedules</div>
+      <div id="timed-rules"><div class="skeleton">Loading schedules...</div></div>
+    </div>
+  </section>
 </div>
 
 <audio id="audio" preload="none"></audio>
@@ -179,7 +330,7 @@ html, body { width: 100%; max-width: 100vw; overflow-x: hidden; }
 <div class="ip-modal" id="queue-modal">
   <div class="ip-box">
     <div class="ip-title">📋 Play Queue</div>
-    <div class="ip-sub">Folders waiting to play</div>
+    <div class="ip-sub">Folders and songs waiting to play</div>
     <div id="queue-list" style="background:var(--surface-2); padding:16px; border-radius:10px; text-align:center; color:var(--text-mute); margin-bottom:16px;">Queue is empty.</div>
     <div class="ip-actions">
       <button class="ip-cancel" style="background:var(--red); color:#fff;" onclick="clearQueue()">Clear Queue</button>
@@ -262,20 +413,29 @@ let VOL_OPTIMISTIC_TS = 0;
 const VOL_PRESETS = [0,20,40,50,60,80,100];
 let currentVol = parseInt(localStorage.getItem('lastVol') || '60');
 
-function setVolPreset(v){
+async function setVolPreset(v){
+  const previous = currentVol;
   currentVol = v;
   VOL_OPTIMISTIC = v;
   VOL_OPTIMISTIC_TS = Date.now();
-  localStorage.setItem('lastVol', v);
-  if(v > 0) localStorage.setItem('lastVolBeforeMute', v);
   paintVolButtons(v, true);
   if(MODE === 'phone'){
     const a = $('#audio'); if(a) a.volume = v/100;
+    localStorage.setItem('lastVol', v);
+    if(v > 0) localStorage.setItem('lastVolBeforeMute', v);
     return;
   }
-  fetch('/api/setvol', {method:'POST',
-    headers:{'Content-Type':'application/x-www-form-urlencoded'},
-    body:'value='+v}).catch(()=>{});
+  const result = await post('/api/setvol', 'value='+encodeURIComponent(v));
+  if(result && result.error){
+    currentVol = previous;
+    paintVolButtons(VOL_PRESETS.reduce((a,b)=>Math.abs(b-previous)<Math.abs(a-previous)?b:a));
+    return;
+  }
+  currentVol = Number.isFinite(Number(result.volume)) ? Number(result.volume) : v;
+  localStorage.setItem('lastVol', currentVol);
+  if(currentVol > 0) localStorage.setItem('lastVolBeforeMute', currentVol);
+  setVolumeUI(currentVol);
+  toast('Google Home volume: '+currentVol+'%');
 }
 
 function setVolumeUI(v){
@@ -310,6 +470,7 @@ function toggleMute(){
 // --- MODE ---
 function setMode(mode){
   if(MODE === mode) return;
+  localLoadRequest++; localPlayToken++;
   MODE = mode; localStorage.setItem('mode', mode);
   document.getElementById('mode-hall').classList.toggle('active', mode === 'hall');
   document.getElementById('mode-phone').classList.toggle('active', mode === 'phone');
@@ -341,6 +502,7 @@ async function clearQueue(){
 
 // --- IP MODAL ---
 async function openIPModal(){
+  if(!ADMIN_TOKEN){toast('Enable Admin Mode to change the speaker IP',true);return;}
   document.getElementById('ip-modal').classList.add('show');
   try{
     const j = await get('/api/getip');
@@ -355,7 +517,7 @@ async function refreshIP(){
     const j = await get('/api/getip?refresh=1');
     document.getElementById('ip-current').textContent = j.ip || 'Not Found';
     document.getElementById('ip-input').value = j.ip || '';
-    toast('IP updated');
+    toast(j.ip && j.ip !== 'Not Found' ? 'IP updated' : 'Google Home not found', !j.ip || j.ip === 'Not Found');
   }catch(e){
     toast('Failed to scan', true);
   }
@@ -363,84 +525,178 @@ async function refreshIP(){
 
 async function saveIP(){
   const ip = document.getElementById('ip-input').value.trim();
-  const r = await post('/api/setip', 'ip=' + encodeURIComponent(ip));
-  if(r && r.ok){ toast('IP saved'); document.getElementById('ip-modal').classList.remove('show'); } 
-  else { toast('Failed', true); }
+  try{
+    const token = ADMIN_TOKEN;
+    if(!token){toast('Enable Admin Mode first',true);return;}
+    const r = await readApiResponse(await fetch('/api/setip', {
+      method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded','X-Admin-Token':token},
+      body:'ip=' + encodeURIComponent(ip)
+    }), '/api/setip');
+    if(r && r.ok){ toast('IP saved'); document.getElementById('ip-modal').classList.remove('show'); }
+    else toast('Failed', true);
+  }catch(e){ toast(requestErrorMessage(e,'/api/setip'), true); }
 }
 
 // --- HELPERS ---
-async function post(url, body){
-  try{ const r = await fetch(url, {method:'POST', headers:body?{'Content-Type':'application/x-www-form-urlencoded'}:{}, body}); return await r.json(); }catch(e){ return {}; }
+async function readApiResponse(response, url){
+  const raw = await response.text();
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; }
+  catch(e) { data = {error: raw.trim().slice(0, 240)}; }
+  if(!response.ok || data.error || data.ok === false){
+    const detail = data.error || data.msg || data.message || data.detail || raw.trim().slice(0, 240);
+    throw new Error(detail || ('HTTP '+response.status+' '+response.statusText));
+  }
+  return data;
 }
-async function get(url){
-  try{ const r = await fetch(url); return await r.json(); }catch(e){ return []; }
+function requestErrorMessage(error, url){
+  const message = error && error.message ? error.message : String(error || 'Unknown error');
+  if(error instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(message)){
+    return 'Cannot reach player server for '+url+'. Check that web.py is running and your phone/tunnel connection is online.';
+  }
+  return message;
+}
+async function requestAdminToken(force=false){
+  if(ADMIN_TOKEN && !force) return ADMIN_TOKEN;
+  const password = prompt('Enter admin password to enable Edit Mode:');
+  if(!password) return '';
+  const response = await fetch('/api/admin/login', {
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'password='+encodeURIComponent(password)
+  });
+  let data={};
+  try{ data=await response.json(); }catch(e){}
+  if(!response.ok || !data.ok || !data.token){
+    throw new Error(data.error || 'Incorrect admin password');
+  }
+  ADMIN_TOKEN=data.token;
+  sessionStorage.setItem('admin_token', ADMIN_TOKEN);
+  return ADMIN_TOKEN;
+}
+async function post(url, body){
+  try{
+    const headers={};
+    if(body) headers['Content-Type']='application/x-www-form-urlencoded';
+    const response=await fetch(url,{method:'POST',headers,body});
+    return await readApiResponse(response,url);
+  }catch(e){
+    const message=requestErrorMessage(e,url);
+    toast(message,true);
+    return {error:message};
+  }
+}
+async function get(url, quiet=false){
+  try{
+    const response = await fetch(url);
+    return await readApiResponse(response, url);
+  }catch(e){
+    const message = requestErrorMessage(e, url);
+    if(!quiet) toast(message, true);
+    const path = url.split('?')[0];
+    return ['/api/status','/api/queue-status','/api/getip','/api/battery','/api/schedule'].includes(path) ? {error:message} : [];
+  }
 }
 let toastTimer;
 function toast(msg, err){
-  const el = $('#toast'); el.textContent = msg; el.classList.toggle('err', !!err); el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+  const el = $('#toast'); el.textContent = String(msg); el.classList.toggle('err', !!err); el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), err ? 5000 : 2500);
 }
 
 // --- PLAYBACK LOGIC ---
 let localQueue = [], localIndex = 0, localFolder = '';
+let localPlayToken = 0, localLoadRequest = 0;
+function shuffleArray(items){
+  const out = items.slice();
+  for(let i=out.length-1;i>0;i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [out[i],out[j]] = [out[j],out[i]];
+  }
+  return out;
+}
 async function fetchQueue(folder){
   try {
-    const [names, urls] = await Promise.all([
-      get('/api/songs?folder='+encodeURIComponent(folder)),
-      get('/api/urls?folder='+encodeURIComponent(folder))
-    ]);
-    if(!Array.isArray(names) || !Array.isArray(urls)) return [];
-    return names.map((n, i) => {
-      let u = urls[i];
-      try{ const p = new URL(u); u = p.pathname + p.search; }catch(e){}
-      return {name: n, url: u + (u.includes('?') ? '&' : '?') + 'transcode=1'};
-    });
+    const rows = await get('/api/playlist?folder='+encodeURIComponent(folder));
+    if(!Array.isArray(rows)) return [];
+    return rows.map(row => {
+      let url = row.url;
+      if(!url) return null;
+      try{
+        const parsed = new URL(url);
+        url = parsed.pathname + parsed.search;
+      }catch(e){}
+      if(!url) return null;
+      url += (url.includes('?') ? '&' : '?') + 'transcode=1';
+      return {name:row.name, url, folder, index:row.index};
+    }).filter(Boolean);
   } catch(e) { return []; }
 }
 function playLocal(queue, index, folder){
+  if(!Array.isArray(queue) || !Number.isInteger(index) || index < 0 || index >= queue.length){
+    toast('Song not found', true); return;
+  }
   localQueue = queue; localIndex = index; localFolder = folder;
   const song = queue[index];
-  if(!song){ toast('Not found', true); return; }
-  
-  const a = $('#audio'); 
+  const token = ++localPlayToken;
+  const a = $('#audio');
   const vol = (typeof currentVol !== 'undefined' && !isNaN(currentVol)) ? currentVol : 60;
-  a.src = song.url; 
+  a.pause();
+  a.src = song.url;
   a.volume = vol / 100;
   a.load();
-  
-  a.play().catch(e => console.log('Autoplay blocked', e));
-  
-  CURRENT_FOLDER = folder; CURRENT_INDEX = index;
-  updateNowPlaying(song.name, folder, true);
-  applyPlayingHighlight(folder, index);
+  a.onended = () => {
+    if(token !== localPlayToken || MODE !== 'phone') return;
+    if(localIndex + 1 < localQueue.length) nextLocal();
+    else updateNowPlaying(null, null, false);
+  };
+  a.play().catch(() => {
+    if(token === localPlayToken) toast('Tap Play to start audio', true);
+  });
+  CURRENT_FOLDER = song.folder || folder;
+  CURRENT_INDEX = Number.isInteger(song.index) ? song.index : index;
+  updateNowPlaying(song.name, CURRENT_FOLDER, true);
+  applyPlayingHighlight(CURRENT_FOLDER, CURRENT_INDEX);
 }
-function nextLocal(){ if(localIndex + 1 < localQueue.length) playLocal(localQueue, localIndex + 1, localFolder); else toast('End'); }
-function prevLocal(){ if(localIndex > 0) playLocal(localQueue, localIndex - 1, localFolder); else toast('Start'); }
-$('#audio').addEventListener('ended', () => {
-  if(MODE === 'phone' && localIndex + 1 < localQueue.length) nextLocal();
-  else updateNowPlaying(null, null, false);
-});
-
+function nextLocal(){
+  if(localIndex + 1 < localQueue.length) playLocal(localQueue, localIndex + 1, localFolder);
+  else toast('End of playlist');
+}
+function prevLocal(){
+  const a = $('#audio');
+  if(a && a.src && a.currentTime > 3){
+    a.currentTime = 0;
+    return;
+  }
+  if(localIndex > 0) playLocal(localQueue, localIndex - 1, localFolder);
+  else toast('Start of playlist');
+}
 // --- ACTIONS ---
 async function act(a){
   if(MODE === 'phone'){
-    if(a === 'stop'){ $('#audio').pause(); $('#audio').src = ''; updateNowPlaying(null, null, false); return; }
+    if(a === 'stop'){
+      localLoadRequest++; localPlayToken++;
+      $('#audio').pause(); $('#audio').removeAttribute('src'); $('#audio').load();
+      localQueue = []; localIndex = 0; localFolder = '';
+      CURRENT_FOLDER = null; CURRENT_INDEX = null;
+      updateNowPlaying(null, null, false); return;
+    }
     if(a === 'next') return nextLocal();
     if(a === 'prev') return prevLocal();
   }
-  await post('/api/'+a);
-  toast(a);
+  const result = await post('/api/'+a);
+  if(!result.error) toast(a);
 }
 async function togglePlayPause(){
   if(MODE === 'phone'){
     const a = $('#audio'); if(!a.src) return; a.paused ? a.play() : a.pause(); return;
   }
   const j = await get('/api/status');
-  if(j.playing === '1') { await post('/api/pause'); $('#pp-btn').textContent = '▶'; }
+  if(j.error) return;
+  if(j.playing === '1') { const result = await post('/api/pause'); if(!result.error) $('#pp-btn').textContent = '▶'; }
   else {
-    await post('/api/resume');
-    setTimeout(() => { if(MODE !== 'phone') 
-loadStatus(); }, 400);
+    const result = await post('/api/resume');
+    if(!result.error) setTimeout(() => { if(MODE !== 'phone') loadStatus(); }, 400);
   }
 }
 
@@ -448,7 +704,8 @@ loadStatus(); }, 400);
 function updateNowPlaying(title, folder, playing){
   const t1 = $('#np-title'), f1 = $('#np-folder'), art = $('#np-art');
   if(!title){ t1.textContent = 'Nothing playing'; t1.classList.add('idle'); f1.textContent = 'Pick a folder'; art.textContent = '🎵'; $('#pp-btn').textContent = '▶'; return; }
-  t1.textContent = decodeURIComponent(title); t1.classList.remove('idle'); f1.textContent = folder || '';
+  try { t1.textContent = decodeURIComponent(title); } catch(e) { t1.textContent = title; }
+  t1.classList.remove('idle'); f1.textContent = folder || '';
   art.textContent = playing ? '♫' : '🎵'; $('#pp-btn').textContent = playing ? '⏸' : '▶';
 }
 let LAST_SCROLL_TIME = 0;
@@ -479,7 +736,8 @@ function refreshHighlight(force){ if(MODE === 'phone') applyPlayingHighlight(CUR
 async function loadStatus(forceScroll = false){
   if(MODE === 'phone') return;
   try{
-    const j = await get('/api/status');
+    const j = await get('/api/status', true);
+    if(j.error) return;
     if(j.playing === '1'){
       updateNowPlaying(j.file, j.folder, true);
       applyPlayingHighlight(j.folder, j.index, forceScroll);
@@ -490,11 +748,40 @@ async function loadStatus(forceScroll = false){
       const switching = (Date.now() - LAST_PLAY_REQUEST) < 12000;
       if(!switching) updateNowPlaying(null, null, false);
     }
-    if(j.volume) setVolumeUI(parseInt(j.volume));
   }catch(e){}
 }
 
 // --- DATA LOADING ---
+let searchTimer = null, searchRequestId = 0;
+function clearSearch(){
+  const input = $('#q');
+  input.value = '';
+  $('#clr').classList.remove('show');
+  searchRequestId++;
+  loadFolders();
+}
+async function performSearch(term){
+  const query = term.trim();
+  if(!query){ loadFolders(); return; }
+  const requestId = ++searchRequestId;
+  const list = $('#list');
+  list.innerHTML = '<div class="skeleton">Searching...</div>';
+  const results = await get('/api/search?q='+encodeURIComponent(query));
+  if(requestId !== searchRequestId) return;
+  if(!Array.isArray(results) || !results.length){
+    list.innerHTML = '<div class="empty">No matching songs found.</div>';
+    return;
+  }
+  list.innerHTML = results.map((item, i) => {
+    const fEnc = encodeURIComponent(item.folder);
+    return '<div class="song" data-folder="'+esc(item.folder)+'" data-idx="'+item.index+'" onclick="playOne(\''+fEnc+'\', '+item.index+')">'+
+      '<div class="song-idx">'+(i+1)+'</div>'+
+      '<div class="song-name">'+esc(item.name)+'</div>'+
+      '<div class="song-folder" style="font-size:10px;color:var(--text-mute);">'+esc(item.folder)+'</div>'+
+      '<button class="song-play" onclick="event.stopPropagation();playOne(\''+fEnc+'\', '+item.index+')">▶</button>'+
+    '</div>';
+  }).join('');
+}
 async function loadFolders(){
   const list = $('#list'); list.innerHTML = '<div class="skeleton">Loading...</div>';
   const raw = await get('/api/folders');
@@ -547,20 +834,32 @@ async function playOne(fEnc, idx){
   toast('Playing...');
   LAST_PLAY_REQUEST = Date.now();
   const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
-  if(MODE === 'phone'){ const q = await fetchQueue(folder); playLocal(q, idx, folder); return; }
+  if(MODE === 'phone'){
+    const request = ++localLoadRequest;
+    const q = await fetchQueue(folder);
+    if(request !== localLoadRequest) return;
+    playLocal(q, idx, folder); return;
+  }
   updateNowPlaying('Starting...', folder, true);
   $('#pp-btn').textContent = '\u23F3';
-  await post('/api/play-one', 'folder='+fEnc+'&index='+idx);
+  const r = await post('/api/play-one', 'folder='+fEnc+'&index='+idx);
+  if(r.error){ toast(r.error, true); return; }
   [1500, 3000, 5000].forEach(ms => setTimeout(()=>loadStatus(true), ms));
 }
 async function playFolder(fEnc){
   toast('Connecting to speaker...');
   LAST_PLAY_REQUEST = Date.now();
   const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
-  if(MODE === 'phone'){ const q = await fetchQueue(folder); playLocal(q, 0, folder); return; }
+  if(MODE === 'phone'){
+    const request = ++localLoadRequest;
+    const q = await fetchQueue(folder);
+    if(request !== localLoadRequest) return;
+    playLocal(q, 0, folder); return;
+  }
   updateNowPlaying('Starting...', folder, true);
   $('#pp-btn').textContent = '\u23F3';
-  await post('/api/play-folder', 'folder='+fEnc);
+  const r = await post('/api/play-folder', 'folder='+fEnc);
+  if(r.error){ toast(r.error, true); return; }
   [1500, 3000, 5000].forEach(ms => setTimeout(()=>loadStatus(true), ms));
 }
 async function playRandom(fEnc){
@@ -568,15 +867,17 @@ async function playRandom(fEnc){
   LAST_PLAY_REQUEST = Date.now();
   const folder = fEnc === '__ROOT__' ? ROOT : decodeURIComponent(fEnc);
   if(MODE === 'phone'){
+    const request = ++localLoadRequest;
     const q = await fetchQueue(folder);
+    if(request !== localLoadRequest) return;
     if(!q.length){ toast('No songs', true); return; }
-    const start = Math.floor(Math.random() * q.length);
-    playLocal(q, start, folder);
+    playLocal(shuffleArray(q), 0, folder);
     return;
   }
   updateNowPlaying('Starting...', folder, true);
   $('#pp-btn').textContent = '\u23F3';
-  await post('/api/random', 'folder='+fEnc);
+  const r = await post('/api/random', 'folder='+fEnc);
+  if(r.error){ toast(r.error, true); return; }
   [1500, 3000, 5000].forEach(ms => setTimeout(()=>loadStatus(true), ms));
 }
 async function queueFolder(fEnc){
@@ -591,9 +892,26 @@ async function queueSong(fEnc, idx){
   else toast('Song queued');
 }
 
+async function syncSpeakerVolume(){
+  const result = await get('/api/volume', true);
+  if(result && typeof result.volume === 'number'){
+    currentVol = result.volume;
+    localStorage.setItem('lastVol', currentVol);
+    if(currentVol > 0) localStorage.setItem('lastVolBeforeMute', currentVol);
+    setVolumeUI(currentVol);
+  }
+}
+
 // --- INIT ---
 
 loadFolders();
+if(MODE !== 'phone') syncSpeakerVolume();
+$('#q').addEventListener('input', () => {
+  const value = $('#q').value;
+  $('#clr').classList.toggle('show', !!value);
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => performSearch(value), 350);
+});
 
 loadStatus();
 setTimeout(() => { get('/api/battery').then(b => { if(b && b.percentage !== undefined) { $('#bat-pct').textContent = b.percentage + '%'; } }); }, 1000);
@@ -649,34 +967,87 @@ async function loadSchedule(){
   try{ SCHEDULE = await get('/api/schedule'); }catch(e){}
 }
 
-function promptAdmin(){
-  if(ADMIN_TOKEN){ switchView('folders'); return; }
-  const pw = prompt('Admin password:');
-  if(!pw) return;
-  fetch('/api/admin/login', {method:'POST',
-    headers:{'Content-Type':'application/x-www-form-urlencoded'},
-    body:'password='+encodeURIComponent(pw)})
-  .then(r=>r.json()).then(j=>{
-    if(j.ok){
-      ADMIN_TOKEN = j.token;
-      sessionStorage.setItem('admin_token', ADMIN_TOKEN);
-      switchView('folders');
-      toast('Admin unlocked');
-    } else toast('Wrong password', true);
-  }).catch(()=>toast('Login failed', true));
+function updateAdminModeUI(){
+  const button=document.getElementById('admin-mode-btn');
+  if(!button)return;
+  button.textContent=ADMIN_TOKEN?'✏️  Edit Mode':'🔐  Admin Mode';
+  button.title=ADMIN_TOKEN?'Tap to lock editing controls':'Tap to unlock editing controls';
+  button.classList.toggle('active',!!ADMIN_TOKEN);
+}
+async function toggleAdminMode(){
+  if(ADMIN_TOKEN){await lockAdmin();return;}
+  try{
+    const token=await requestAdminToken();
+    if(!token)return;
+    updateAdminModeUI();
+    await loadSchedule();
+    switchView('folders');
+    toast('Admin Mode enabled');
+  }catch(e){toast(e.message || 'Login failed',true);}
 }
 
+function toggleSidebar(){document.body.classList.toggle('sidebar-open');}
+function closeSidebar(){document.body.classList.remove('sidebar-open');}
+async function openTimedSchedule(){
+  if(!ADMIN_TOKEN){toast('Enable Admin Mode first',true);return;}
+  switchView('timed');
+  await loadTimedRules();
+  await loadRuleFolders();
+}
 function switchView(v){
-  if(v === 'folders' && !ADMIN_TOKEN){ promptAdmin(); return; }
+  if(v === 'timed' && !ADMIN_TOKEN){ toast('Enable Admin Mode first',true); return; }
   CURRENT_VIEW = v;
   sessionStorage.setItem('view', v);
   document.getElementById('view-days').classList.toggle('active', v==='days');
   document.getElementById('view-folders').classList.toggle('active', v==='folders');
+  document.getElementById('nav-days').classList.toggle('active', v==='days');
+  document.getElementById('nav-folders').classList.toggle('active', v==='folders');
+  document.getElementById('nav-timed').classList.toggle('active', v==='timed');
   document.getElementById('days-view').style.display = v==='days' ? '' : 'none';
   document.getElementById('list').style.display = v==='folders' ? '' : 'none';
+  document.getElementById('timed-view').classList.toggle('active', v==='timed');
   document.querySelector('.search-wrap').style.display = v==='folders' ? '' : 'none';
   if(v==='days') renderDays();
-  else renderFoldersView();
+  else if(v==='folders') renderFoldersView();
+}
+
+async function loadRuleFolders(){
+  const folders=await get('/api/folders'),sel=document.getElementById('rule-folder');
+  if(!sel)return;
+  const current=sel.value;
+  sel.innerHTML=(folders||[]).map(f=>'<option value="'+esc(f)+'">'+esc(f)+'</option>').join('');
+  if(current&&[...sel.options].some(o=>o.value===current))sel.value=current;
+  await loadRuleSongs();
+}
+async function loadRuleSongs(){
+  const folder=document.getElementById('rule-folder').value,sel=document.getElementById('rule-song');
+  if(!folder){sel.innerHTML='<option value="folder">Select a folder first</option>';return;}
+  const songs=await get('/api/songs?folder='+encodeURIComponent(folder));
+  sel.innerHTML='<option value="folder">Entire folder, from the first song</option>'+
+    (songs||[]).map((s,i)=>'<option value="'+i+'">'+(i+1)+'. '+esc(s)+'</option>').join('');
+}
+async function loadTimedRules(){
+  const data=await get('/api/schedule'),rules=Array.isArray(data.playback_rules)?data.playback_rules:[],box=document.getElementById('timed-rules');
+  if(!rules.length){box.innerHTML='<div class="empty">No timed schedules yet.</div>';return;}
+  const names={everyday:'Every day',monday:'Every Monday',tuesday:'Every Tuesday',wednesday:'Every Wednesday',thursday:'Every Thursday',friday:'Every Friday',saturday:'Every Saturday',sunday:'Every Sunday'};
+  box.innerHTML=rules.map(r=>'<div class="timed-rule"><div class="rule-main"><div class="rule-time">'+esc(r.time||'')+' · '+esc(names[r.day]||r.day||'')+'</div><div class="rule-desc">'+esc(r.song||r.folder||'')+'<br>'+esc(r.folder||'')+'</div></div><div class="rule-actions"><button onclick="toggleTimedRule(\''+r.id+'\','+(!r.enabled)+')">'+(r.enabled?'On':'Off')+'</button><button class="delete" onclick="deleteTimedRule(\''+r.id+'\')">Delete</button></div></div>').join('');
+}
+async function addTimedRule(){
+  const folder=document.getElementById('rule-folder').value,day=document.getElementById('rule-day').value,time=document.getElementById('rule-time').value,index=document.getElementById('rule-song').value||'folder';
+  if(!folder||!time){toast('Choose folder and time',true);return;}
+  const body='folder='+encodeURIComponent(folder)+'&day='+encodeURIComponent(day)+'&time='+encodeURIComponent(time)+'&index='+encodeURIComponent(index);
+  const r=await fetch('/api/schedule/rule-add',{method:'POST',headers:adminHeaders(),body}),j=await r.json();
+  if(!j.ok){toast(j.error||'Could not add schedule',true);return;}
+  toast('Schedule added');await loadTimedRules();
+}
+async function toggleTimedRule(id,enabled){
+  const r=await fetch('/api/schedule/rule-toggle',{method:'POST',headers:adminHeaders(),body:'id='+encodeURIComponent(id)+'&enabled='+enabled}),j=await r.json();
+  if(!j.ok){toast(j.error||'Update failed',true);return;}await loadTimedRules();
+}
+async function deleteTimedRule(id){
+  if(!confirm('Delete this schedule?'))return;
+  const r=await fetch('/api/schedule/rule-delete',{method:'POST',headers:adminHeaders(),body:'id='+encodeURIComponent(id)}),j=await r.json();
+  if(!j.ok){toast(j.error||'Delete failed',true);return;}await loadTimedRules();
 }
 
 function adminHeaders(){
@@ -690,9 +1061,11 @@ async function dayPlayFolder(day, folder){
   LAST_PLAY_REQUEST = Date.now();
   
   if(MODE === 'phone'){
+    const request = ++localLoadRequest;
     const q = await fetchQueue(folder);
-    if(!q || !q.length){ toast('No songs', true); return; }
-    playLocal(q, Math.floor(Math.random()*q.length), folder);
+    if(request !== localLoadRequest) return;
+    if(!q.length){ toast('No songs', true); return; }
+    playLocal(shuffleArray(q), 0, folder);
     return;
   }
   
@@ -700,17 +1073,14 @@ async function dayPlayFolder(day, folder){
   document.getElementById('pp-btn').textContent = '\u23F3';
   
   try {
-    const res = await fetch('/api/random', {method:'POST',
-      headers:{'Content-Type':'application/x-www-form-urlencoded'},
-      body:'folder='+encodeURIComponent(folder)});
-    const data = await res.json();
-    if(data.error) { toast(data.error, true); return; }
+    const data = await post('/api/random', 'folder='+encodeURIComponent(folder));
+    if(data.error) return;
     
     PLAYING_DAY = day; 
     PLAYING_DAY_FOLDER = folder;
     setTimeout(()=>{ loadStatus(); renderDays(); }, 1500);
   } catch(e) {
-    toast('Network Error', true);
+    toast(requestErrorMessage(e, '/api/random'), true);
   }
 }
 
@@ -721,14 +1091,13 @@ async function dayPlayAll(dayKey){
   if(!folders || !folders.length){ toast('No folders assigned', true); return; }
   
   if(MODE === 'phone'){
-    let all = [];
-    for(const f of folders){
-      const q = await fetchQueue(f);
-      all = all.concat(q);
-    }
+    const request = ++localLoadRequest;
+    const lists = await Promise.all(folders.map(f => fetchQueue(f)));
+    if(request !== localLoadRequest) return;
+    const all = lists.flat();
     if(!all.length){ toast('No songs', true); return; }
-    all.sort(()=>Math.random()-0.5);
-    playLocal(all, 0, folders[0]);
+    const shuffled = shuffleArray(all);
+    playLocal(shuffled, 0, shuffled[0].folder || folders[0]);
     return;
   }
   
@@ -736,16 +1105,13 @@ async function dayPlayAll(dayKey){
   document.getElementById('pp-btn').textContent = '\u23F3';
   
   try {
-    const res = await fetch('/api/day-play-all', {method:'POST',
-      headers:{'Content-Type':'application/x-www-form-urlencoded'},
-      body:'day='+dayKey});
-    const data = await res.json();
-    if(data.error) { toast(data.error, true); return; }
+    const data = await post('/api/day-play-all', 'day='+encodeURIComponent(dayKey));
+    if(data.error) return;
     
     PLAYING_DAY = dayKey;
     setTimeout(()=>{ loadStatus(); renderDays(); }, 1500);
   } catch(e) {
-    toast('Network Error', true);
+    toast(requestErrorMessage(e, '/api/day-play-all'), true);
   }
 }
 
@@ -799,7 +1165,7 @@ async function renderFoldersView(){
         <div class="folder-icon">📅</div>
         <div class="folder-info"><div class="folder-name">Schedule Editor <span class="admin-badge">ADMIN</span></div>
           <div class="folder-meta">Tap a folder below, then "Add to Day"</div></div>
-        <button onclick="lockAdmin()" style="background:var(--red);color:#fff;border:0;padding:8px 14px;border-radius:8px;font-weight:600;cursor:pointer;">🔒 Lock</button>
+
       </div>
       <div style="padding:8px 16px 16px;">`;
     DAYS.forEach(d => {
@@ -855,12 +1221,16 @@ async function renameExtra(){
   if(j.ok){ await loadSchedule(); toast('Renamed'); renderFoldersView(); }
   else toast('Failed', true);
 }
-function lockAdmin(){
-  fetch('/api/admin/logout', {method:'POST', headers:adminHeaders()}).catch(()=>{});
-  ADMIN_TOKEN = '';
+async function lockAdmin(){
+  const token=ADMIN_TOKEN;
+  ADMIN_TOKEN='';
   sessionStorage.removeItem('admin_token');
-  switchView('days');
-  toast('Locked');
+  updateAdminModeUI();
+  if(token)fetch('/api/admin/logout',{method:'POST',headers:{'X-Admin-Token':token}}).catch(()=>{});
+  if(CURRENT_VIEW==='timed')switchView('days');
+  else if(CURRENT_VIEW==='folders')await renderFoldersView();
+  else renderDays();
+  toast('Admin Mode locked');
 }
 
 // Override loadStatus to also track playing day for highlight
@@ -893,8 +1263,10 @@ loadStatus = async function(force){
 // Init
 (async function initV2(){
   await loadSchedule();
+  updateAdminModeUI();
   switchView(CURRENT_VIEW);
-  if(CURRENT_VIEW === 'folders' && !ADMIN_TOKEN) switchView('days');
+  if(CURRENT_VIEW === 'timed' && !ADMIN_TOKEN) switchView('days');
+  if(CURRENT_VIEW === 'timed' && ADMIN_TOKEN){await loadTimedRules();await loadRuleFolders();}
 })();
 </script>
 <script>
