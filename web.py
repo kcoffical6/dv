@@ -714,6 +714,35 @@ class H(BaseHTTPRequestHandler):
                             d['index'] = f.read().strip()
                     except Exception:
                         pass
+                # Upcoming Songs is derived from the exact order persisted by play.sh.
+                # This also preserves the already-shuffled Day Collection sequence.
+                upcoming = []
+                try:
+                    state_dir = os.path.expanduser("~/.player")
+                    if d.get('playing') == '1':
+                        playlist_path = os.path.join(state_dir, "active_playlist.tsv")
+                        position_path = os.path.join(state_dir, "current_position")
+                        mode_path = os.path.join(state_dir, "active_playlist_mode")
+                        with open(position_path, "r", encoding="utf-8") as f:
+                            current_pos = int(f.read().strip())
+                        with open(mode_path, "r", encoding="utf-8") as f:
+                            playlist_mode = f.read().strip()
+                        with open(playlist_path, "r", encoding="utf-8") as f:
+                            rows = f.read().splitlines()
+                        for row in rows[current_pos + 1:current_pos + 11]:
+                            parts = row.split("\\t", 1)
+                            if len(parts) != 2:
+                                continue
+                            if playlist_mode == "day":
+                                song_folder, song_url = parts
+                                song_name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(song_url).path))
+                            else:
+                                song_name, song_url = parts
+                                song_folder = d.get('folder', '')
+                            upcoming.append({"name": song_name, "folder": song_folder})
+                except (OSError, ValueError):
+                    upcoming = []
+                d['upcoming'] = upcoming
                 return self._json(d)
             self.send_error(404)
         except Exception as e:
