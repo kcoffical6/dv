@@ -489,6 +489,8 @@ run_loop() {
     [ "$total" -eq 0 ] && { set_playing 0; return 0; }
     # Persist exact order for Upcoming Songs, including random mode.
     printf '%s\n' "${lines[@]}" > "$STATE_DIR/active_playlist.tsv"
+        printf "day\n" > "$STATE_DIR/active_playlist_mode"
+    printf "folder\n" > "$STATE_DIR/active_playlist_mode"
     printf '0\n' > "$STATE_DIR/current_position"
     [[ "$start" =~ ^[0-9]+$ ]] || start=0
     [ "$start" -lt "$total" ] || { set_playing 0; return 0; }
