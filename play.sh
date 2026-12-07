@@ -487,6 +487,9 @@ run_loop() {
         for ((n=0; n<total; n++)); do display_indices+=("$n"); done
     fi
     [ "$total" -eq 0 ] && { set_playing 0; return 0; }
+    # Persist exact order for Upcoming Songs, including random mode.
+    printf '%s\n' "${lines[@]}" > "$STATE_DIR/active_playlist.tsv"
+    printf '0\n' > "$STATE_DIR/current_position"
     [[ "$start" =~ ^[0-9]+$ ]] || start=0
     [ "$start" -lt "$total" ] || { set_playing 0; return 0; }
 
@@ -527,6 +530,7 @@ run_loop() {
 
         printf '%s\n' "$folder" > "$FOLDER_FILE"
         printf '%s\n' "${display_indices[$i]}" > "$INDEX_FILE"
+        printf '%s\n' "$i" > "$STATE_DIR/current_position"
         printf '%s\n' "$name" > "$FILE_FILE"
         set_playing 1
         rm -f "$PAUSED_FILE"
@@ -705,6 +709,9 @@ case "$1" in
         
         # Read the tab-separated file into an array
         mapfile -t lines < <(shuf "$DAYQ")
+        # Persist the shuffled Day Collection order for Upcoming Songs.
+        printf '%s\n' "${lines[@]}" > "$STATE_DIR/active_playlist.tsv"
+        printf '0\n' > "$STATE_DIR/current_position"
         total=${#lines[@]}
         [ "$total" -eq 0 ] && { set_playing 0; exit 0; }
         
@@ -736,6 +743,7 @@ case "$1" in
             name=$(basename "$url")
 
             echo "$fld" > "$FOLDER_FILE"; echo "$i" > "$INDEX_FILE"; echo "$name" > "$FILE_FILE"
+            echo "$i" > "$STATE_DIR/current_position"
             set_playing 1
             rm -f "$PAUSED_FILE"
 
