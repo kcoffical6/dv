@@ -384,6 +384,13 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
     <button class="ctrl danger" onclick="act('stop')">⏹</button>
     <button class="ctrl" onclick="act('next')">⏭</button>
   </div>
+  <div id="upcoming-panel" style="margin-top:16px;padding:12px 14px;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;display:none;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <strong style="font-size:13px;">⏭ Upcoming Songs</strong>
+      <span style="font-size:10px;color:var(--text-dim);">Next 10</span>
+    </div>
+    <div id="upcoming-list" style="display:grid;gap:7px;"></div>
+  </div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -733,6 +740,22 @@ function applyPlayingHighlight(folder, index, force = false){
 }
 function refreshHighlight(force){ if(MODE === 'phone') applyPlayingHighlight(CURRENT_FOLDER, CURRENT_INDEX, force); else loadStatus(force); }
 
+function renderUpcoming(items){
+  const panel = $('#upcoming-panel'), list = $('#upcoming-list');
+  if(!panel || !list) return;
+  if(MODE === 'phone' || !Array.isArray(items) || !items.length){
+    panel.style.display = 'none'; list.innerHTML = ''; return;
+  }
+  panel.style.display = 'block';
+  list.innerHTML = items.slice(0,10).map((item,i) =>
+    '<div style="display:flex;align-items:center;gap:9px;min-width:0;">' +
+      '<span style="width:20px;height:20px;flex:0 0 20px;border-radius:6px;background:var(--surface-3);display:grid;place-items:center;font-size:10px;color:var(--text-dim);">'+(i+1)+'</span>' +
+      '<div style="min-width:0;flex:1;"><div style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+esc(item.name || 'Unknown track')+'</div>' +
+      '<div style="font-size:10px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+esc(item.folder || '')+'</div></div>' +
+    '</div>'
+  ).join('');
+}
+
 async function loadStatus(forceScroll = false){
   if(MODE === 'phone') return;
   try{
@@ -740,13 +763,14 @@ async function loadStatus(forceScroll = false){
     if(j.error) return;
     if(j.playing === '1'){
       updateNowPlaying(j.file, j.folder, true);
+      renderUpcoming(j.upcoming || []);
       applyPlayingHighlight(j.folder, j.index, forceScroll);
     } else if(j.paused === '1'){
       $('#pp-btn').textContent = '\u25B6';
       $('#np-art').textContent = '\uD83C\uDFB5';
     } else if(j.playing === '0'){
       const switching = (Date.now() - LAST_PLAY_REQUEST) < 12000;
-      if(!switching) updateNowPlaying(null, null, false);
+      if(!switching) { updateNowPlaying(null, null, false); renderUpcoming([]); }
     }
   }catch(e){}
 }
