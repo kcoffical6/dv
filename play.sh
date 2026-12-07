@@ -568,7 +568,7 @@ run_loop() {
                 seen_active=1; misses=0; startup_checks=0
             elif [ "$seen_active" -eq 1 ]; then
                 misses=$((misses+1))
-                if [ "$misses" -ge 6 ]; then i=$((i+1)); break; fi
+                if [ "$misses" -ge 3 ]; then i=$((i+1)); break; fi
             else
                 startup_checks=$((startup_checks+1))
                 if [ "$startup_checks" -ge 15 ]; then
@@ -581,7 +581,7 @@ run_loop() {
                     fi
                 fi
             fi
-            sleep 2
+            sleep 1
         done
         [ "$single" = "1" ] && break
     done
@@ -752,7 +752,7 @@ case "$1" in
                     seen_active=1; misses=0; startup_checks=0
                 elif [ "$seen_active" -eq 1 ]; then
                     misses=$((misses+1))
-                    if [ "$misses" -ge 6 ]; then i=$((i+1)); break; fi
+                    if [ "$misses" -ge 3 ]; then i=$((i+1)); break; fi
                 else
                     startup_checks=$((startup_checks+1))
                     if [ "$startup_checks" -ge 15 ]; then
@@ -765,7 +765,7 @@ case "$1" in
                         fi
                     fi
                 fi
-                sleep 2
+                sleep 1
             done
         done
         rm -f "$DAYQ"
