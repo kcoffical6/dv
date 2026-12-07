@@ -730,7 +730,7 @@ class H(BaseHTTPRequestHandler):
                         with open(playlist_path, "r", encoding="utf-8") as f:
                             rows = f.read().splitlines()
                         for row in rows[current_pos + 1:current_pos + 11]:
-                            parts = row.split("\\t", 1)
+                            parts = row.split("\t", 1)
                             if len(parts) != 2:
                                 continue
                             if playlist_mode == "day":
