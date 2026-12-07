@@ -489,7 +489,6 @@ run_loop() {
     [ "$total" -eq 0 ] && { set_playing 0; return 0; }
     # Persist exact order for Upcoming Songs, including random mode.
     printf '%s\n' "${lines[@]}" > "$STATE_DIR/active_playlist.tsv"
-        printf "day\n" > "$STATE_DIR/active_playlist_mode"
     printf "folder\n" > "$STATE_DIR/active_playlist_mode"
     printf '0\n' > "$STATE_DIR/current_position"
     [[ "$start" =~ ^[0-9]+$ ]] || start=0
@@ -713,6 +712,7 @@ case "$1" in
         mapfile -t lines < <(shuf "$DAYQ")
         # Persist the shuffled Day Collection order for Upcoming Songs.
         printf '%s\n' "${lines[@]}" > "$STATE_DIR/active_playlist.tsv"
+        printf "day\n" > "$STATE_DIR/active_playlist_mode"
         printf '0\n' > "$STATE_DIR/current_position"
         total=${#lines[@]}
         [ "$total" -eq 0 ] && { set_playing 0; exit 0; }
