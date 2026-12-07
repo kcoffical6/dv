@@ -573,7 +573,7 @@ run_loop() {
             elif printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
                 seen_active=1; misses=0; startup_checks=0
                 remaining="$(cast_remaining_seconds "$status")"
-                if printf '%s' "$status" | grep -Eiq '\\(PLAYING\\)' && [[ "$remaining" =~ ^[0-9]+$ ]]; then
+                if printf '%s' "$status" | grep -Fq '(PLAYING)' && [[ "$remaining" =~ ^[0-9]+$ ]]; then
                     if [ "$remaining" -le 1 ]; then
                         end_checks=$((end_checks+1))
                         if [ "$end_checks" -ge 2 ]; then
@@ -772,7 +772,7 @@ case "$1" in
                 if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
                     seen_active=1; misses=0; startup_checks=0
                     remaining="$(cast_remaining_seconds "$status")"
-                    if printf '%s' "$status" | grep -Eiq '\\(PLAYING\\)' && [[ "$remaining" =~ ^[0-9]+$ ]]; then
+                    if printf '%s' "$status" | grep -Fq '(PLAYING)' && [[ "$remaining" =~ ^[0-9]+$ ]]; then
                         if [ "$remaining" -le 1 ]; then
                             end_checks=$((end_checks+1))
                             if [ "$end_checks" -ge 2 ]; then
