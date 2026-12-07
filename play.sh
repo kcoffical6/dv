@@ -219,6 +219,11 @@ cast_resume() { cast_retry unpause >/dev/null 2>&1; }
 cast_stop()   { cast_retry stop >/dev/null 2>&1; }
 cast_status() { cast_retry status 2>&1; }
 
+# go-chromecast reports live playback time as remaining/total seconds.
+cast_remaining_seconds() {
+    printf '%s\n' "$1" | sed -nE 's/.*time remaining=([0-9]+)s\/[0-9]+s.*/\1/p' | head -1
+}
+
 is_playing() {
     cast_status | grep -q "(PLAYING)"
 }
@@ -538,6 +543,7 @@ run_loop() {
         fi
 
         local seen_active=0 misses=0 startup_checks=0 load_retries=0 status
+        local remaining="" end_checks=0
         while true; do
             if [ -f "$SIG_STOP" ]; then
                 rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
@@ -566,6 +572,20 @@ run_loop() {
                 player_log "CAST STATUS: empty response; waiting for Google Home"
             elif printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
                 seen_active=1; misses=0; startup_checks=0
+                remaining="$(cast_remaining_seconds "$status")"
+                if printf '%s' "$status" | grep -Eiq '\\(PLAYING\\)' && [[ "$remaining" =~ ^[0-9]+$ ]]; then
+                    if [ "$remaining" -le 1 ]; then
+                        end_checks=$((end_checks+1))
+                        if [ "$end_checks" -ge 2 ]; then
+                            player_log "TRACK END: Google Home reports ${remaining}s remaining; advancing from '$name'"
+                            i=$((i+1)); break
+                        fi
+                    else
+                        end_checks=0
+                    fi
+                else
+                    end_checks=0
+                fi
             elif [ "$seen_active" -eq 1 ]; then
                 misses=$((misses+1))
                 if [ "$misses" -ge 3 ]; then i=$((i+1)); break; fi
@@ -731,6 +751,7 @@ case "$1" in
             fi
 
             seen_active=0; misses=0; startup_checks=0; load_retries=0; status=""
+            remaining=""; end_checks=0
             while true; do
                 if [ -f "$SIG_STOP" ]; then
                     rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
@@ -750,6 +771,20 @@ case "$1" in
                 status="$(cast_status)"
                 if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
                     seen_active=1; misses=0; startup_checks=0
+                    remaining="$(cast_remaining_seconds "$status")"
+                    if printf '%s' "$status" | grep -Eiq '\\(PLAYING\\)' && [[ "$remaining" =~ ^[0-9]+$ ]]; then
+                        if [ "$remaining" -le 1 ]; then
+                            end_checks=$((end_checks+1))
+                            if [ "$end_checks" -ge 2 ]; then
+                                player_log "DAY QUEUE TRACK END: Google Home reports ${remaining}s remaining; advancing"
+                                i=$((i+1)); break
+                            fi
+                        else
+                            end_checks=0
+                        fi
+                    else
+                        end_checks=0
+                    fi
                 elif [ "$seen_active" -eq 1 ]; then
                     misses=$((misses+1))
                     if [ "$misses" -ge 3 ]; then i=$((i+1)); break; fi
