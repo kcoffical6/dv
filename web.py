@@ -715,10 +715,20 @@ class H(BaseHTTPRequestHandler):
                 if not ok:
                     return self._json({'ok': False, 'error': (err or out or 'Unable to read Cast playback clock').strip()}, 502)
                 import re
+                # go-chromecast versions may report either integer seconds
+                # (e.g. 158s/454s) or clock values (e.g. 38:58/39:33).
                 match = re.search(r'time remaining=(\d+)s/(\d+)s', out)
-                if not match:
-                    return self._json({'ok': False, 'available': False, 'raw': out.strip()[:240]})
-                remaining, total = int(match.group(1)), int(match.group(2))
+                if match:
+                    remaining, total = int(match.group(1)), int(match.group(2))
+                else:
+                    clock_match = re.search(r'time remaining=(\d{1,2}:\d{2})/(\d{1,2}:\d{2})', out)
+                    if not clock_match:
+                        return self._json({'ok': False, 'available': False, 'raw': out.strip()[:240]})
+                    def _clock_seconds(value):
+                        minutes, seconds = value.split(':', 1)
+                        return int(minutes) * 60 + int(seconds)
+                    remaining = _clock_seconds(clock_match.group(1))
+                    total = _clock_seconds(clock_match.group(2))
                 state_match = re.search(r'\((PLAYING|PAUSED|BUFFERING|IDLE)\)', out)
                 state = state_match.group(1) if state_match else 'UNKNOWN'
                 return self._json({'ok': True, 'available': True, 'remaining': remaining, 'duration': total, 'position': max(0, total - remaining), 'state': state, 'raw': out.strip()[:240]})
