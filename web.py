@@ -34,6 +34,18 @@ def _load_admin_password():
 
 ADMIN_PASS, ADMIN_PASSWORD_CREATED = _load_admin_password()
 SCHEDULE_PATH = os.path.expanduser("~/.player/schedule.json")
+FAVORITES_PATH = os.path.expanduser("~/.player/favorites.json")
+def _read_favorites():
+    try:
+        with open(FAVORITES_PATH,encoding="utf-8") as f:data=json.load(f)
+        return data if isinstance(data,dict) and isinstance(data.get("folders"),list) else {"folders":[]}
+    except Exception:return {"folders":[]}
+def _write_favorites(data):
+    os.makedirs(os.path.dirname(FAVORITES_PATH),exist_ok=True)
+    tmp=FAVORITES_PATH+".tmp"
+    with open(tmp,"w",encoding="utf-8") as f:
+        json.dump(data,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
+    os.replace(tmp,FAVORITES_PATH)
 ADMIN_TOKENS = set()  # in-memory valid session tokens
 spawn_lock = threading.Lock()
 
@@ -308,7 +320,9 @@ class H(BaseHTTPRequestHandler):
             admin_routes = {
                 '/api/setip', '/api/admin/logout', '/api/schedule/rule-add',
                 '/api/schedule/rule-toggle', '/api/schedule/rule-delete',
-                '/api/schedule/add', '/api/schedule/remove', '/api/schedule/label'
+                '/api/schedule/add', '/api/schedule/remove', '/api/schedule/label',
+                '/api/favorites/create', '/api/favorites/add', '/api/favorites/remove-song',
+                '/api/favorites/delete'
             }
             if p in admin_routes and not _is_admin(self):
                 return self._json({'ok': False, 'error': 'Admin authentication required'}, 401)
@@ -353,6 +367,37 @@ class H(BaseHTTPRequestHandler):
                 with open(qsfile, "a", encoding="utf-8") as f:
                     f.write(f"{folder}\t{idx}\n")
                 return self._json({'msg':'Song queued'})
+            if p == '/api/favorites/create':
+                name=form.get('name',[''])[0].strip()
+                if not name or len(name)>60:return self._json({'ok':False,'error':'Folder name must be 1–60 characters'},400)
+                data=_read_favorites()
+                if any(x.get('name','').casefold()==name.casefold() for x in data['folders']):return self._json({'ok':False,'error':'Favorite folder already exists'},409)
+                data['folders'].append({'name':name,'songs':[]});_write_favorites(data)
+                return self._json({'ok':True})
+            if p == '/api/favorites/add':
+                name=form.get('favorite',[''])[0].strip();folder=form.get('folder',[''])[0].strip();raw_index=form.get('index',[''])[0];song_name=form.get('name',[''])[0].strip()
+                if not name or not folder or not raw_index.isdigit():return self._json({'ok':False,'error':'Favorite folder and valid song are required'},400)
+                available=[x for x in run_out(['folders'],20).splitlines() if x]
+                if folder not in available:return self._json({'ok':False,'error':'Source music folder not found'},404)
+                songs=[x for x in run_out(['songs',folder],20).splitlines() if x];idx=int(raw_index)
+                if idx>=len(songs):return self._json({'ok':False,'error':'Song no longer exists in source folder'},404)
+                actual=songs[idx]
+                if song_name and song_name!=actual:return self._json({'ok':False,'error':'Song list changed; refresh Music Library and try again'},409)
+                data=_read_favorites();target=next((x for x in data['folders'] if x.get('name')==name),None)
+                if not target:return self._json({'ok':False,'error':'Favorite folder not found'},404)
+                entry={'folder':folder,'index':idx,'name':actual}
+                if not any(x.get('folder')==folder and x.get('index')==idx for x in target.get('songs',[])):target.setdefault('songs',[]).append(entry)
+                _write_favorites(data);return self._json({'ok':True})
+            if p == '/api/favorites/remove-song':
+                data=_read_favorites();fi=form.get('favorite_index',[''])[0];si=form.get('song_index',[''])[0]
+                if not fi.isdigit() or not si.isdigit() or int(fi)>=len(data['folders']):return self._json({'ok':False,'error':'Invalid favorite selection'},400)
+                songs=data['folders'][int(fi)].get('songs',[])
+                if int(si)>=len(songs):return self._json({'ok':False,'error':'Song not found'},404)
+                songs.pop(int(si));_write_favorites(data);return self._json({'ok':True})
+            if p == '/api/favorites/delete':
+                data=_read_favorites();fi=form.get('favorite_index',[''])[0]
+                if not fi.isdigit() or int(fi)>=len(data['folders']):return self._json({'ok':False,'error':'Favorite folder not found'},404)
+                data['folders'].pop(int(fi));_write_favorites(data);return self._json({'ok':True})
             if p == '/api/admin/login':
                 pw = form.get('password',[''])[0]
                 if pw == ADMIN_PASS:
@@ -601,6 +646,9 @@ class H(BaseHTTPRequestHandler):
                     return self._json({'duration': float(dur or 0)})
                 return self._json({'duration': 0})
 
+            if p == '/api/favorites':
+                return self._json(_read_favorites())
+
             if p == '/api/queue-status':
                 qfile = os.path.expanduser("~/.player/queue.txt")
                 qsfile = os.path.expanduser("~/.player/queue_songs.txt")
@@ -732,6 +780,8 @@ class H(BaseHTTPRequestHandler):
                 state_match = re.search(r'\((PLAYING|PAUSED|BUFFERING|IDLE)\)', out)
                 state = state_match.group(1) if state_match else 'UNKNOWN'
                 elapsed = max(0, total - remaining)
+                if state not in ('PLAYING','PAUSED','BUFFERING'):
+                    return self._json({'ok': True, 'available': False, 'state': state, 'raw': out.strip()[:240]})
                 return self._json({'ok': True, 'available': True, 'remaining': remaining, 'duration': total, 'elapsed': elapsed, 'position': elapsed, 'state': state, 'raw': out.strip()[:240]})
 
             if p == '/api/status':
