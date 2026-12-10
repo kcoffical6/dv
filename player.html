@@ -698,16 +698,31 @@ async function act(a){
   const result = await post('/api/'+a);
   if(!result.error) toast(a);
 }
+let castIsPlaying = false, castControlBusy = false;
 async function togglePlayPause(){
   if(MODE === 'phone'){
     const a = $('#audio'); if(!a.src) return; a.paused ? a.play() : a.pause(); return;
   }
-  const j = await get('/api/status');
-  if(j.error) return;
-  if(j.playing === '1') { const result = await post('/api/pause'); if(!result.error) $('#pp-btn').textContent = '▶'; }
-  else {
-    const result = await post('/api/resume');
-    if(!result.error) setTimeout(() => { if(MODE !== 'phone') loadStatus(); }, 400);
+  if(castControlBusy) return;
+  const button = $('#pp-btn');
+  const command = castIsPlaying ? 'pause' : 'resume';
+  const previousState = castIsPlaying;
+  castIsPlaying = !previousState;
+  castControlBusy = true;
+  button.disabled = true;
+  button.textContent = castIsPlaying ? '⏸' : '▶';
+  try {
+    const result = await post('/api/' + command);
+    if(result.error){
+      castIsPlaying = previousState;
+      button.textContent = previousState ? '⏸' : '▶';
+      loadStatus();
+    } else {
+      setTimeout(() => { if(MODE !== 'phone') loadStatus(); }, 350);
+    }
+  } finally {
+    castControlBusy = false;
+    button.disabled = false;
   }
 }
 
@@ -774,10 +789,12 @@ async function loadStatus(forceScroll = false){
     const j = await get('/api/status', true);
     if(j.error) return;
     if(j.playing === '1'){
+      castIsPlaying = true;
       updateNowPlaying(j.file, j.folder, true);
       renderUpcoming(j.upcoming || []);
       applyPlayingHighlight(j.folder, j.index, forceScroll);
     } else if(j.paused === '1'){
+      castIsPlaying = false;
       renderUpcoming(j.upcoming || []);
       $('#pp-btn').textContent = '\u25B6';
       $('#np-art').textContent = '\uD83C\uDFB5';
@@ -1317,6 +1334,7 @@ loadStatus = async function(force){
     try{
       const j = await get('/api/status');
       if(j.playing === '1'){
+        castIsPlaying = true;
         updateNowPlaying(j.file, j.folder, true);
         renderUpcoming(j.upcoming || []);
         let foundDay = null;
@@ -1328,6 +1346,7 @@ loadStatus = async function(force){
         PLAYING_DAY_FOLDER = j.folder;
         renderDays();
       } else if(j.paused === '1'){
+        castIsPlaying = false;
         renderUpcoming(j.upcoming || []);
         $('#pp-btn').textContent = '\u25B6';
       } else if(j.playing === '0' && (Date.now()-LAST_PLAY_REQUEST) > 12000){
