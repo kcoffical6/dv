@@ -372,7 +372,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   </div>
   <div class="progress-bar-container" id="prog-container" style="display:none; margin-bottom:12px;">
     <div class="progress-bar-fill" id="prog-fill" style="width:0%; transition: none;"></div>
-    <span class="progress-star" id="prog-star" aria-hidden="true">※</span>
+    <span class="progress-star" id="prog-star" aria-hidden="true">★</span>
   </div>
   <div class="progress-time" id="prog-time" style="display:none; margin-top:-8px; margin-bottom:12px; justify-content:space-between; font-size:10px; color:var(--text-dim);">
     <span id="time-cur">0:00</span>
@@ -926,7 +926,7 @@ function songRow(folder, idx, name){
   const fEnc=encodeURIComponent(folder);
   return `<div class="song" data-folder="${esc(folder)}" data-idx="${idx}" onclick="playOne('${fEnc}', ${idx})">
     <div class="song-idx">${idx+1}</div><div class="song-name">${esc(name)}</div>
-    ${ADMIN_TOKEN?`<button class="favorite-add" onclick="event.stopPropagation();addFavoriteSong('${fEnc}',${idx},'${esc(name).replace(/'/g,"&#39;")}')" title="Add to Favorite">※</button>`:''}
+    ${ADMIN_TOKEN?`<button class="favorite-add" onclick="event.stopPropagation();addFavoriteSong('${fEnc}',${idx},'${encodeURIComponent(name)}')" title="Add to Favorite">※</button>`:''}
     <button class="song-play song-next" onclick="event.stopPropagation();queueSong('${fEnc}', ${idx})" title="Play Next">+</button>
     <button class="song-play" onclick="event.stopPropagation();playOne('${fEnc}', ${idx})">▶</button>
   </div>`;
@@ -1312,6 +1312,7 @@ async function createFavoriteFolder(){
  if(!j.ok){toast(j.error||'Could not create folder',true);return;}toast('Favorite folder created');await renderFavoritesView();
 }
 async function addFavoriteSong(folderEnc,index,name){
+ name=decodeURIComponent(name);
  if(!ADMIN_TOKEN){toast('Enable Admin Mode first',true);return;}if(!FAVORITES.length)await loadFavorites();
  if(!FAVORITES.length){toast('Create a Favorite folder first',true);switchView('favorites');return;}
  const options=FAVORITES.map((f,i)=>(i+1)+'. '+f.name).join('\n'),choice=prompt('Add song to which Favorite folder? Enter number:\n'+options,'1');if(choice===null)return;
@@ -1362,6 +1363,7 @@ async function lockAdmin(){
   if(token)fetch('/api/admin/logout',{method:'POST',headers:{'X-Admin-Token':token}}).catch(()=>{});
   if(CURRENT_VIEW==='timed')switchView('days');
   else if(CURRENT_VIEW==='folders')await renderFoldersView();
+  else if(CURRENT_VIEW==='favorites')await renderFavoritesView();
   else renderDays();
   toast('Admin Mode locked');
 }
