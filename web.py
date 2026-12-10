@@ -698,6 +698,18 @@ class H(BaseHTTPRequestHandler):
                 level = max(0.0, min(1.0, float(match.group(1))))
                 return self._json({'ok': True, 'volume': round(level * 100), 'raw': out.strip()})
 
+            if p == '/api/progress':
+                # Google Home reports its own live media clock as remaining/total.
+                ok, out, err = run_sync(['cast-time'], timeout=6)
+                if not ok:
+                    return self._json({'ok': False, 'error': (err or out or 'Unable to read Cast playback clock').strip()}, 502)
+                import re
+                match = re.search(r'time remaining=(\d+)s/(\d+)s', out)
+                if not match:
+                    return self._json({'ok': False, 'available': False, 'raw': out.strip()[:240]})
+                remaining, total = int(match.group(1)), int(match.group(2))
+                return self._json({'ok': True, 'available': True, 'remaining': remaining, 'duration': total, 'position': max(0, total - remaining), 'raw': out.strip()[:240]})
+
             if p == '/api/status':
                 ok, out, err = run_sync(['status'], timeout=8)
                 if not ok:
