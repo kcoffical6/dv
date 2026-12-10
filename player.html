@@ -196,8 +196,9 @@ body::before{height:480px;background:radial-gradient(ellipse at top,rgba(85,230,
   box-shadow:0 12px 30px rgba(0,0,0,.28);
 }
 .ctrl.main{box-shadow:0 7px 24px var(--accent-glow);}
-.progress-bar-container{background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden;}
-.progress-bar-fill{border-radius:99px;}
+.progress-bar-container{background:rgba(255,255,255,.13);border-radius:99px;overflow:visible;height:9px;position:relative;margin-top:4px;}
+.progress-bar-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#38bdf8,#6366f1);box-shadow:0 0 12px rgba(56,189,248,.35);}
+.progress-star{position:absolute;left:0;top:50%;transform:translate(-50%,-50%);z-index:2;color:#facc15;font-size:17px;line-height:1;text-shadow:0 0 5px #facc15,0 0 12px rgba(250,204,21,.8);pointer-events:none;}
 .ip-box{background:linear-gradient(145deg,#1b2638,#101722);border:1px solid var(--border-hi);border-radius:22px;box-shadow:0 25px 80px rgba(0,0,0,.5);}
 .toast{backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--border-hi);box-shadow:0 12px 35px rgba(0,0,0,.3);}
 button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
@@ -216,6 +217,13 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 .sidebar-label{padding:10px 10px 4px;color:var(--text-mute);font-size:10px;font-weight:800;letter-spacing:.14em}
 .side-link{width:100%;text-align:left;padding:12px 13px;border:1px solid transparent;border-radius:12px;background:transparent;color:var(--text-dim);font:600 13px Inter,sans-serif;cursor:pointer}
 .side-link.active,.side-link:hover{background:rgba(85,230,165,.1);border-color:rgba(85,230,165,.18);color:var(--accent)}
+.favorite-add{border:0;background:transparent;color:#facc15;font-size:18px;padding:3px 7px;cursor:pointer;border-radius:8px}
+.favorite-add:hover{background:rgba(250,204,21,.12)}
+.favorite-folder-actions{display:flex;gap:7px;padding:0 16px 12px;flex-wrap:wrap}
+.favorite-folder-actions button{border:1px solid var(--border-hi);background:var(--surface-3);color:var(--text);padding:8px 11px;border-radius:9px;font-size:12px;font-weight:700}
+.favorite-admin{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.favorite-admin input{flex:1;min-width:150px;background:var(--surface-2);border:1px solid var(--border-hi);border-radius:10px;padding:11px;color:var(--text);font:inherit}
+.favorite-admin button{border:0;border-radius:10px;padding:10px 14px;background:var(--accent);color:#07130d;font-weight:800}
 .sidebar-spacer{flex:1}
 .sidebar-note{font-size:11px;color:var(--text-mute);padding:10px}
 .sidebar-toggle{display:none}
@@ -260,6 +268,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <div class="sidebar-label">PLAYER</div>
   <button class="side-link active" id="nav-days" onclick="switchView('days');closeSidebar()">📅 &nbsp; Day Collections</button>
   <button class="side-link" id="nav-folders" onclick="switchView('folders');closeSidebar()">🎵 &nbsp; Music Library</button>
+  <button class="side-link" id="nav-favorites" onclick="switchView('favorites');closeSidebar()">※ &nbsp; Favorite</button>
   <button class="side-link" id="nav-timed" onclick="openTimedSchedule();closeSidebar()">⏰ &nbsp; Scheduled Playback</button>
   <button class="side-link" id="admin-mode-btn" onclick="toggleAdminMode()">🔐 &nbsp; Admin Mode</button>
   <div class="sidebar-spacer"></div>
@@ -363,6 +372,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   </div>
   <div class="progress-bar-container" id="prog-container" style="display:none; margin-bottom:12px;">
     <div class="progress-bar-fill" id="prog-fill" style="width:0%; transition: none;"></div>
+    <span class="progress-star" id="prog-star" aria-hidden="true">※</span>
   </div>
   <div class="progress-time" id="prog-time" style="display:none; margin-top:-8px; margin-bottom:12px; justify-content:space-between; font-size:10px; color:var(--text-dim);">
     <span id="time-cur">0:00</span>
@@ -811,38 +821,36 @@ function fmtTime(value){
   value = Math.max(0, Math.floor(value || 0));
   return Math.floor(value / 60) + ':' + String(value % 60).padStart(2, '0');
 }
+function clearCastProgress(){
+  progressBase=null;progressDuration=0;progressSampleAt=0;progressState='IDLE';
+  const bar=$('#prog-container'),times=$('#prog-time'),fill=$('#prog-fill'),star=$('#prog-star');
+  if(bar)bar.style.display='none';if(times)times.style.display='none';
+  if(fill)fill.style.width='0%';if(star)star.style.left='0%';
+}
 function drawProgress(){
-  const bar = $('#prog-container'), fill = $('#prog-fill'), times = $('#prog-time');
-  if(!bar || !fill || !times) return;
-  if(MODE === 'phone' || progressBase == null || !progressDuration){
-    bar.style.display = 'none'; times.style.display = 'none'; return;
-  }
-  let position = progressBase;
-  if(progressState === 'PLAYING') position += Math.max(0, (Date.now() - progressSampleAt) / 1000);
-  position = Math.min(progressDuration, position);
-  bar.style.display = 'block'; times.style.display = 'flex';
-  fill.style.width = (Math.min(100, position / progressDuration * 100)) + '%';
-  $('#time-cur').textContent = fmtTime(position);
-  $('#time-dur').textContent = fmtTime(progressDuration);
+  const bar=$('#prog-container'),fill=$('#prog-fill'),times=$('#prog-time'),star=$('#prog-star');
+  if(!bar||!fill||!times)return;
+  if(MODE==='phone'||progressBase==null||!progressDuration||!['PLAYING','PAUSED','BUFFERING'].includes(progressState)){clearCastProgress();return;}
+  let position=progressBase;
+  if(progressState==='PLAYING')position+=Math.max(0,(Date.now()-progressSampleAt)/1000);
+  position=Math.min(progressDuration,Math.max(0,position));
+  const pct=Math.min(100,position/progressDuration*100);
+  bar.style.display='block';times.style.display='flex';fill.style.width=pct+'%';
+  if(star)star.style.left=pct+'%';
+  $('#time-cur').textContent=fmtTime(position);$('#time-dur').textContent=fmtTime(progressDuration);
 }
 async function refreshCastProgress(){
-  if(MODE === 'phone' || document.hidden || progressBusy) return;
-  progressBusy = true;
+  if(MODE==='phone'||document.hidden||progressBusy)return;
+  progressBusy=true;
   try{
-    const j = await get('/api/progress', true);
-    if(j && j.available && j.duration > 0){
-      progressDuration = Number(j.duration) || 0;
-      // Cast reports remaining/total; render elapsed/total.
-      progressBase = Number.isFinite(Number(j.remaining))
-        ? Math.max(0, progressDuration - Number(j.remaining))
-        : (Number(j.elapsed ?? j.position) || 0);
-      progressState = j.state || 'UNKNOWN';
-      progressSampleAt = Date.now();
-      drawProgress();
-    } else if(j && j.available === false) {
-      progressBase = null; drawProgress();
-    }
-  }catch(e){} finally { progressBusy = false; }
+    const j=await get('/api/progress',true);
+    if(j&&j.available&&j.duration>0&&['PLAYING','PAUSED','BUFFERING'].includes(j.state)){
+      progressDuration=Number(j.duration)||0;
+      progressBase=Number.isFinite(Number(j.elapsed))?Math.max(0,Number(j.elapsed)):
+        (Number.isFinite(Number(j.remaining))?Math.max(0,progressDuration-Number(j.remaining)):Math.max(0,Number(j.position)||0));
+      progressState=j.state;progressSampleAt=Date.now();drawProgress();
+    }else clearCastProgress();
+  }catch(e){}finally{progressBusy=false;}
 }
 
 // --- DATA LOADING ---
@@ -915,10 +923,10 @@ async function toggleFolder(el){
   await loadSongsInto(card, card.querySelector('.songs').dataset.folder);
 }
 function songRow(folder, idx, name){
-  const fEnc = encodeURIComponent(folder);
+  const fEnc=encodeURIComponent(folder);
   return `<div class="song" data-folder="${esc(folder)}" data-idx="${idx}" onclick="playOne('${fEnc}', ${idx})">
-    <div class="song-idx">${idx+1}</div>
-    <div class="song-name">${esc(name)}</div>
+    <div class="song-idx">${idx+1}</div><div class="song-name">${esc(name)}</div>
+    ${ADMIN_TOKEN?`<button class="favorite-add" onclick="event.stopPropagation();addFavoriteSong('${fEnc}',${idx},'${esc(name).replace(/'/g,"&#39;")}')" title="Add to Favorite">※</button>`:''}
     <button class="song-play song-next" onclick="event.stopPropagation();queueSong('${fEnc}', ${idx})" title="Play Next">+</button>
     <button class="song-play" onclick="event.stopPropagation();playOne('${fEnc}', ${idx})">▶</button>
   </div>`;
@@ -1093,19 +1101,18 @@ async function openTimedSchedule(){
 }
 function switchView(v){
   if(v === 'timed' && !ADMIN_TOKEN){ toast('Enable Admin Mode first',true); return; }
-  CURRENT_VIEW = v;
-  sessionStorage.setItem('view', v);
-  document.getElementById('view-days').classList.toggle('active', v==='days');
-  document.getElementById('view-folders').classList.toggle('active', v==='folders');
-  document.getElementById('nav-days').classList.toggle('active', v==='days');
-  document.getElementById('nav-folders').classList.toggle('active', v==='folders');
-  document.getElementById('nav-timed').classList.toggle('active', v==='timed');
-  document.getElementById('days-view').style.display = v==='days' ? '' : 'none';
-  document.getElementById('list').style.display = v==='folders' ? '' : 'none';
-  document.getElementById('timed-view').classList.toggle('active', v==='timed');
-  document.querySelector('.search-wrap').style.display = v==='folders' ? '' : 'none';
-  if(v==='days') renderDays();
-  else if(v==='folders') renderFoldersView();
+  CURRENT_VIEW=v;sessionStorage.setItem('view',v);
+  document.getElementById('view-days').classList.toggle('active',v==='days');
+  document.getElementById('view-folders').classList.toggle('active',v==='folders');
+  document.getElementById('nav-days').classList.toggle('active',v==='days');
+  document.getElementById('nav-folders').classList.toggle('active',v==='folders');
+  document.getElementById('nav-favorites').classList.toggle('active',v==='favorites');
+  document.getElementById('nav-timed').classList.toggle('active',v==='timed');
+  document.getElementById('days-view').style.display=v==='days'?'':'none';
+  document.getElementById('list').style.display=(v==='folders'||v==='favorites')?'':'none';
+  document.getElementById('timed-view').classList.toggle('active',v==='timed');
+  document.querySelector('.search-wrap').style.display=v==='folders'?'':'none';
+  if(v==='days')renderDays();else if(v==='folders')renderFoldersView();else if(v==='favorites')renderFavoritesView();
 }
 
 async function loadRuleFolders(){
@@ -1286,6 +1293,35 @@ async function renderFoldersView(){
   if(!raw || !raw.length){ list.innerHTML = adminPanel + '<div class="empty">No folders.</div>'; return; }
   list.innerHTML = adminPanel + raw.map(f => folderCard(f) + (ADMIN_TOKEN ? adminAddRow(f) : '')).join('');
 }
+
+let FAVORITES=[];
+async function loadFavorites(){const data=await get('/api/favorites');FAVORITES=Array.isArray(data.folders)?data.folders:[];}
+async function renderFavoritesView(){
+ const list=document.getElementById('list');await loadFavorites();let out='';
+ if(ADMIN_TOKEN)out+='<div class="schedule-panel"><div class="schedule-title">※ Favorite Manager <span class="admin-badge">ADMIN</span></div><div class="schedule-hint">Create folders here, then add individual songs from Music Library using ※.</div><div class="favorite-admin"><input id="favorite-new-name" maxlength="60" placeholder="New favorite folder name"><button onclick="createFavoriteFolder()">＋ Create Folder</button></div></div>';
+ if(!FAVORITES.length){list.innerHTML=out+'<div class="empty">No favorite folders yet.</div>';return;}
+ out+=FAVORITES.map((folder,fi)=>{
+  const songs=Array.isArray(folder.songs)?folder.songs:[];
+  const rows=songs.map((song,si)=>{const fe=encodeURIComponent(song.folder);return '<div class="song"><div class="song-idx">'+(si+1)+'</div><div class="song-name">'+esc(song.name)+'<div style="font-size:10px;color:var(--text-mute)">'+esc(song.folder)+'</div></div><button class="song-play" onclick="playOne(\''+fe+'\','+song.index+')">▶</button>'+(ADMIN_TOKEN?'<button class="sched-x" onclick="removeFavoriteSong('+fi+','+si+')">✕</button>':'')+'</div>';}).join('');
+  return '<div class="folder"><div class="folder-hd" style="cursor:default"><div class="folder-icon">※</div><div class="folder-info"><div class="folder-name">'+esc(folder.name)+'</div><div class="folder-meta">'+songs.length+' saved songs</div></div></div><div class="songs" style="max-height:none;padding:4px 0 8px">'+(rows||'<div class="empty">No songs in this folder.</div>')+'</div>'+(ADMIN_TOKEN?'<div class="favorite-folder-actions"><button onclick="deleteFavoriteFolder('+fi+')">Delete Folder</button></div>':'')+'</div>';
+ }).join('');list.innerHTML=out;
+}
+async function createFavoriteFolder(){
+ const input=document.getElementById('favorite-new-name'),name=(input?.value||'').trim();if(!name){toast('Enter a folder name',true);return;}
+ const r=await fetch('/api/favorites/create',{method:'POST',headers:adminHeaders(),body:'name='+encodeURIComponent(name)}),j=await r.json();
+ if(!j.ok){toast(j.error||'Could not create folder',true);return;}toast('Favorite folder created');await renderFavoritesView();
+}
+async function addFavoriteSong(folderEnc,index,name){
+ if(!ADMIN_TOKEN){toast('Enable Admin Mode first',true);return;}if(!FAVORITES.length)await loadFavorites();
+ if(!FAVORITES.length){toast('Create a Favorite folder first',true);switchView('favorites');return;}
+ const options=FAVORITES.map((f,i)=>(i+1)+'. '+f.name).join('\n'),choice=prompt('Add song to which Favorite folder? Enter number:\n'+options,'1');if(choice===null)return;
+ const fi=Number(choice)-1;if(!Number.isInteger(fi)||fi<0||fi>=FAVORITES.length){toast('Invalid folder number',true);return;}
+ const folder=folderEnc==='__ROOT__'?'🎵 (Root Songs)':decodeURIComponent(folderEnc);
+ const r=await fetch('/api/favorites/add',{method:'POST',headers:adminHeaders(),body:'favorite='+encodeURIComponent(FAVORITES[fi].name)+'&folder='+encodeURIComponent(folder)+'&index='+index+'&name='+encodeURIComponent(name)}),j=await r.json();
+ if(!j.ok){toast(j.error||'Could not add song',true);return;}toast('Added to '+FAVORITES[fi].name);
+}
+async function removeFavoriteSong(fi,si){const r=await fetch('/api/favorites/remove-song',{method:'POST',headers:adminHeaders(),body:'favorite_index='+fi+'&song_index='+si}),j=await r.json();if(!j.ok){toast(j.error||'Remove failed',true);return;}await renderFavoritesView();}
+async function deleteFavoriteFolder(fi){if(!confirm('Delete this Favorite folder and its saved list?'))return;const r=await fetch('/api/favorites/delete',{method:'POST',headers:adminHeaders(),body:'favorite_index='+fi}),j=await r.json();if(!j.ok){toast(j.error||'Delete failed',true);return;}await renderFavoritesView();}
 
 function adminAddRow(f){
   const fEsc = esc(f).replace(/'/g,"&#39;");
