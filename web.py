@@ -731,7 +731,8 @@ class H(BaseHTTPRequestHandler):
                     total = _clock_seconds(clock_match.group(2))
                 state_match = re.search(r'\((PLAYING|PAUSED|BUFFERING|IDLE)\)', out)
                 state = state_match.group(1) if state_match else 'UNKNOWN'
-                return self._json({'ok': True, 'available': True, 'remaining': remaining, 'duration': total, 'position': max(0, total - remaining), 'state': state, 'raw': out.strip()[:240]})
+                elapsed = max(0, total - remaining)
+                return self._json({'ok': True, 'available': True, 'remaining': remaining, 'duration': total, 'elapsed': elapsed, 'position': elapsed, 'state': state, 'raw': out.strip()[:240]})
 
             if p == '/api/status':
                 ok, out, err = run_sync(['status'], timeout=8)
