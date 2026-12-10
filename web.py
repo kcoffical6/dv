@@ -744,7 +744,7 @@ class H(BaseHTTPRequestHandler):
                 upcoming = []
                 try:
                     state_dir = os.path.expanduser("~/.player")
-                    if d.get('playing') == '1':
+                    if d.get('playing') == '1' or d.get('paused') == '1':
                         playlist_path = os.path.join(state_dir, "active_playlist.tsv")
                         position_path = os.path.join(state_dir, "current_position")
                         mode_path = os.path.join(state_dir, "active_playlist_mode")
