@@ -672,19 +672,28 @@ case "$1" in
         if request_control "$SIG_PREV"; then player_log "CONTROL REQUEST: PREVIOUS button/command received"; echo "prev requested"; else player_log "CONTROL ERROR: could not queue PREVIOUS"; echo "prev request failed"; exit 1; fi
         ;;
     pause)
-        cast_pause
+        if ! cast_pause; then
+            player_log "CONTROL FAILED: PAUSE command was not accepted by Google Home"
+            echo "Google Home pause command failed"
+            exit 1
+        fi
         set_playing 0
         touch "$PAUSED_FILE"
         echo "paused"
         ;;
     resume)
         if [ -f "$LOOP_PID_FILE" ] && kill -0 "$(cat "$LOOP_PID_FILE")" 2>/dev/null; then
-            cast_resume
+            if ! cast_resume; then
+                player_log "CONTROL FAILED: RESUME command was not accepted by Google Home"
+                echo "Google Home resume command failed"
+                exit 1
+            fi
             set_playing 1
             rm -f "$PAUSED_FILE"
             echo "resumed"
         else
             echo "no active loop; use play-folder/play-one"
+            exit 1
         fi
         ;;
     stop)        cast_stop; set_playing 0; touch "$SIG_STOP" ;;
