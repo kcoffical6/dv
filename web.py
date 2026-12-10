@@ -558,8 +558,19 @@ class H(BaseHTTPRequestHandler):
                         detail = (err or out or 'Google Home rejected the volume command').strip()
                         return self._json({'ok': False, 'error': detail}, 502)
                     return self._json({'ok': True, 'volume': value, 'msg': out.strip() or f'Volume set to {value}%'})
-                control_queue.put((control_generation, [cmd], None))
-                return self._json({'ok': True, 'msg':cmd, 'queued':True})
+                # Wait for the real Cast result for pause/resume. Returning
+                # "queued" made the UI appear successful even if the speaker
+                # rejected the command or the worker timed out.
+                result_queue = queue.Queue(maxsize=1)
+                control_queue.put((control_generation, [cmd], result_queue))
+                try:
+                    ok, out, err = result_queue.get(timeout=16)
+                except queue.Empty:
+                    return self._json({'ok': False, 'error': f'Google Home {cmd} command timed out. Check speaker connection and player logs.'}, 504)
+                if not ok:
+                    detail = (err or out or f'Google Home {cmd} command failed').strip()
+                    return self._json({'ok': False, 'error': detail}, 502)
+                return self._json({'ok': True, 'msg': cmd, 'detail': (out or '').strip()})
 
             return self._json({'ok': False, 'error':'Unknown API endpoint'}, 404)
         except Exception as e:
