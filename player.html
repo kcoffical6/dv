@@ -384,10 +384,13 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
     <button class="ctrl danger" onclick="act('stop')">⏹</button>
     <button class="ctrl" onclick="act('next')">⏭</button>
   </div>
-  <div id="upcoming-panel" style="margin-top:16px;padding:12px 14px;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;display:none;">
+  <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+    <button id="upcoming-toggle" onclick="toggleUpcoming()" style="display:none;border:1px solid var(--border);background:var(--surface-2);color:var(--text);border-radius:18px;padding:6px 12px;font-size:13px;cursor:pointer;">♡ Upcoming</button>
+  </div>
+  <div id="upcoming-panel" style="margin-top:10px;padding:12px 14px;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;display:none;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
       <strong style="font-size:13px;">⏭ Upcoming Songs</strong>
-      <span style="font-size:10px;color:var(--text-dim);">Next 10</span>
+      <button onclick="toggleUpcoming(false)" aria-label="Close upcoming songs" title="Close" style="border:0;background:transparent;color:var(--text-dim);font-size:20px;line-height:1;padding:0 4px;cursor:pointer;">×</button>
     </div>
     <div id="upcoming-list" style="display:grid;gap:7px;"></div>
   </div>
@@ -486,6 +489,9 @@ function setMode(mode){
   else { post('/api/stop'); toast('📱 This Phone'); }
   refreshHighlight(true); 
 loadStatus();
+refreshCastProgress();
+setInterval(drawProgress, 1000);
+setInterval(refreshCastProgress, 5000);
 setTimeout(() => { get('/api/battery').then(b => { if(b && b.percentage !== undefined) { $('#bat-pct').textContent = b.percentage + '%'; } }); }, 1000);
 }
 
@@ -740,13 +746,21 @@ function applyPlayingHighlight(folder, index, force = false){
 }
 function refreshHighlight(force){ if(MODE === 'phone') applyPlayingHighlight(CURRENT_FOLDER, CURRENT_INDEX, force); else loadStatus(force); }
 
+let upcomingOpen = false;
+function toggleUpcoming(force){
+  upcomingOpen = typeof force === 'boolean' ? force : !upcomingOpen;
+  const panel = $('#upcoming-panel');
+  if(panel) panel.style.display = upcomingOpen ? 'block' : 'none';
+}
 function renderUpcoming(items){
-  const panel = $('#upcoming-panel'), list = $('#upcoming-list');
-  if(!panel || !list) return;
+  const panel = $('#upcoming-panel'), list = $('#upcoming-list'), toggle = $('#upcoming-toggle');
+  if(!panel || !list || !toggle) return;
   if(MODE === 'phone' || !Array.isArray(items) || !items.length){
-    panel.style.display = 'none'; list.innerHTML = ''; return;
+    panel.style.display = 'none'; list.innerHTML = ''; toggle.style.display = 'none'; upcomingOpen = false; return;
   }
-  panel.style.display = 'block';
+  toggle.style.display = 'inline-flex';
+  toggle.textContent = upcomingOpen ? '♥ Upcoming' : '♡ Upcoming';
+  panel.style.display = upcomingOpen ? 'block' : 'none';
   list.innerHTML = items.slice(0,10).map((item,i) =>
     '<div style="display:flex;align-items:center;gap:9px;min-width:0;">' +
       '<span style="width:20px;height:20px;flex:0 0 20px;border-radius:6px;background:var(--surface-3);display:grid;place-items:center;font-size:10px;color:var(--text-dim);">'+(i+1)+'</span>' +
@@ -773,6 +787,43 @@ async function loadStatus(forceScroll = false){
       if(!switching) { updateNowPlaying(null, null, false); renderUpcoming([]); }
     }
   }catch(e){}
+}
+
+// Google Home's Cast clock is the source of truth; interpolate between samples for a smooth UI.
+let progressBase = null, progressDuration = 0, progressSampleAt = 0, progressState = 'UNKNOWN', progressBusy = false;
+function fmtTime(value){
+  value = Math.max(0, Math.floor(value || 0));
+  return Math.floor(value / 60) + ':' + String(value % 60).padStart(2, '0');
+}
+function drawProgress(){
+  const bar = $('#prog-container'), fill = $('#prog-fill'), times = $('#prog-time');
+  if(!bar || !fill || !times) return;
+  if(MODE === 'phone' || progressBase == null || !progressDuration){
+    bar.style.display = 'none'; times.style.display = 'none'; return;
+  }
+  let position = progressBase;
+  if(progressState === 'PLAYING') position += Math.max(0, (Date.now() - progressSampleAt) / 1000);
+  position = Math.min(progressDuration, position);
+  bar.style.display = 'block'; times.style.display = 'flex';
+  fill.style.width = (Math.min(100, position / progressDuration * 100)) + '%';
+  $('#time-cur').textContent = fmtTime(position);
+  $('#time-dur').textContent = fmtTime(progressDuration);
+}
+async function refreshCastProgress(){
+  if(MODE === 'phone' || document.hidden || progressBusy) return;
+  progressBusy = true;
+  try{
+    const j = await get('/api/progress', true);
+    if(j && j.available && j.duration > 0){
+      progressBase = Number(j.position) || 0;
+      progressDuration = Number(j.duration) || 0;
+      progressState = j.state || 'UNKNOWN';
+      progressSampleAt = Date.now();
+      drawProgress();
+    } else if(j && j.available === false) {
+      progressBase = null; drawProgress();
+    }
+  }catch(e){} finally { progressBusy = false; }
 }
 
 // --- DATA LOADING ---
