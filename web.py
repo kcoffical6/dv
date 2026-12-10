@@ -708,7 +708,9 @@ class H(BaseHTTPRequestHandler):
                 if not match:
                     return self._json({'ok': False, 'available': False, 'raw': out.strip()[:240]})
                 remaining, total = int(match.group(1)), int(match.group(2))
-                return self._json({'ok': True, 'available': True, 'remaining': remaining, 'duration': total, 'position': max(0, total - remaining), 'raw': out.strip()[:240]})
+                state_match = re.search(r'\((PLAYING|PAUSED|BUFFERING|IDLE)\)', out)
+                state = state_match.group(1) if state_match else 'UNKNOWN'
+                return self._json({'ok': True, 'available': True, 'remaining': remaining, 'duration': total, 'position': max(0, total - remaining), 'state': state, 'raw': out.strip()[:240]})
 
             if p == '/api/status':
                 ok, out, err = run_sync(['status'], timeout=8)
