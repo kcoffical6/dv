@@ -831,8 +831,11 @@ async function refreshCastProgress(){
   try{
     const j = await get('/api/progress', true);
     if(j && j.available && j.duration > 0){
-      progressBase = Number(j.position) || 0;
       progressDuration = Number(j.duration) || 0;
+      // Cast reports remaining/total; render elapsed/total.
+      progressBase = Number.isFinite(Number(j.remaining))
+        ? Math.max(0, progressDuration - Number(j.remaining))
+        : (Number(j.elapsed ?? j.position) || 0);
       progressState = j.state || 'UNKNOWN';
       progressSampleAt = Date.now();
       drawProgress();
