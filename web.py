@@ -1,14 +1,53 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import subprocess, json, urllib.request, urllib.parse
-import sys, os, time, http.client, signal, threading
+import sys, os, time, http.client, signal, threading, datetime, re
 
-PLAY = "/data/data/com.termux/files/home/play.sh"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PLAY = os.path.join(BASE_DIR, "play.sh")
 PORT = 47820
-HTML_PATH = os.path.expanduser("~/player.html")
-ADMIN_PASS = "changeme"  # <-- CHANGE THIS
+HTML_PATH = os.path.join(BASE_DIR, "player.html")
+ADMIN_PASSWORD_PATH = os.path.expanduser("~/.player/admin_password")
+
+def _load_admin_password():
+    # An environment override is useful for managed deployments. Otherwise keep
+    # a random password in the private player state directory across restarts.
+    override = os.environ.get("PLAYER_ADMIN_PASSWORD", "").strip()
+    if override:
+        return override, False
+    os.makedirs(os.path.dirname(ADMIN_PASSWORD_PATH), exist_ok=True)
+    try:
+        with open(ADMIN_PASSWORD_PATH, "r", encoding="utf-8") as f:
+            saved = f.read().strip()
+        if saved:
+            try: os.chmod(ADMIN_PASSWORD_PATH, 0o600)
+            except OSError: pass
+            return saved, False
+    except FileNotFoundError:
+        pass
+    import secrets
+    password = secrets.token_urlsafe(18)
+    fd = os.open(ADMIN_PASSWORD_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(password + "\n")
+    return password, True
+
+ADMIN_PASS, ADMIN_PASSWORD_CREATED = _load_admin_password()
 SCHEDULE_PATH = os.path.expanduser("~/.player/schedule.json")
+FAVORITES_PATH = os.path.expanduser("~/.player/favorites.json")
+def _read_favorites():
+    try:
+        with open(FAVORITES_PATH,encoding="utf-8") as f:data=json.load(f)
+        return data if isinstance(data,dict) and isinstance(data.get("folders"),list) else {"folders":[]}
+    except Exception:return {"folders":[]}
+def _write_favorites(data):
+    os.makedirs(os.path.dirname(FAVORITES_PATH),exist_ok=True)
+    tmp=FAVORITES_PATH+".tmp"
+    with open(tmp,"w",encoding="utf-8") as f:
+        json.dump(data,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
+    os.replace(tmp,FAVORITES_PATH)
 ADMIN_TOKENS = set()  # in-memory valid session tokens
+spawn_lock = threading.Lock()
 
 def _read_schedule():
     try:
@@ -20,38 +59,166 @@ def _read_schedule():
 
 def _write_schedule(d):
     os.makedirs(os.path.dirname(SCHEDULE_PATH), exist_ok=True)
-    with open(SCHEDULE_PATH, 'w', encoding='utf-8') as f:
+    tmp = SCHEDULE_PATH + ".tmp"
+    with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(d, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, SCHEDULE_PATH)
+
+SCHEDULE_RUN_PATH = os.path.expanduser("~/.player/schedule_runs.json")
+schedule_rule_lock = threading.Lock()
+
+def _read_schedule_runs():
+    try:
+        with open(SCHEDULE_RUN_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+def _write_schedule_runs(data):
+    os.makedirs(os.path.dirname(SCHEDULE_RUN_PATH), exist_ok=True)
+    tmp = SCHEDULE_RUN_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, SCHEDULE_RUN_PATH)
+
+def _scheduled_playback_loop():
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Asia/Kolkata")
+    except Exception:
+        tz = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    weekdays = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+    while True:
+        try:
+            now = datetime.datetime.now(tz)
+            day, clock, run_key = weekdays[now.weekday()], now.strftime("%H:%M"), now.strftime("%Y-%m-%d")
+            rules = _read_schedule().get("playback_rules", [])
+            if isinstance(rules, list):
+                for rule in rules:
+                    if not isinstance(rule, dict) or not rule.get("enabled", True):
+                        continue
+                    if rule.get("time") != clock or rule.get("day") not in (day, "everyday"):
+                        continue
+                    rule_id = str(rule.get("id", ""))
+                    if not rule_id:
+                        continue
+                    with schedule_rule_lock:
+                        runs = _read_schedule_runs()
+                        if runs.get(rule_id) == run_key:
+                            continue
+                        runs[rule_id] = run_key
+                        _write_schedule_runs(runs)
+                    folder, index = str(rule.get("folder", "")).strip(), str(rule.get("index", "0"))
+                    if not folder or not index.isdigit():
+                        log("SCHEDULE SKIPPED: invalid rule " + rule_id)
+                        continue
+                    single = "1" if rule.get("single") else "0"
+                    log("SCHEDULE TRIGGER: " + folder + " at " + clock + " IST — interrupting current playback")
+                    try:
+                        _spawn(["_run", folder, index, single, "1"], clear_queues=True)
+                    except Exception as exc:
+                        log(f"SCHEDULE START FAILED: {type(exc).__name__}: {exc}")
+        except Exception as exc:
+            log(f"SCHEDULER WARNING: {type(exc).__name__}: {exc}")
+        time.sleep(2)
 
 def _is_admin(handler):
     tok = handler.headers.get('X-Admin-Token') or ''
     return tok and tok in ADMIN_TOKENS
 
 WORKER_URL = "https://rclone-proxy.render-left067.workers.dev"
+ROOT_LABEL = "🎵 (Root Songs)"
 ENV = {**os.environ, "PATH": "/data/data/com.termux/files/usr/bin:" + os.path.expanduser("~/go/bin") + ":" + os.environ.get("PATH","")}
 
 def log(msg): print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+# Mirror the playback loop log into this same terminal while web.py is running.
+PLAYER_LOG = os.path.expanduser("~/.player/loop.log")
+
+def tail_player_log():
+    last_inode = None
+    stream = None
+    try:
+        while True:
+            try:
+                if not os.path.exists(PLAYER_LOG):
+                    time.sleep(0.5)
+                    continue
+                stat = os.stat(PLAYER_LOG)
+                if stream is None or stat.st_ino != last_inode or stat.st_size < stream.tell():
+                    if stream:
+                        stream.close()
+                    stream = open(PLAYER_LOG, "r", encoding="utf-8", errors="replace")
+                    last_inode = stat.st_ino
+                    # Start at the end of the existing log. Historical entries
+                    # remain in loop.log but are not replayed in the live terminal.
+                    stream.seek(0, os.SEEK_END)
+                line = stream.readline()
+                if line:
+                    print(f"[PLAYBACK] {line.rstrip()}", flush=True)
+                else:
+                    time.sleep(0.25)
+            except Exception as exc:
+                log(f"LOG READER WARNING: {type(exc).__name__}: {exc}")
+                time.sleep(1)
+    finally:
+        if stream:
+            stream.close()
+
 
 def run_sync(args, timeout=15):
     try:
         r = subprocess.run(["bash", PLAY] + args, capture_output=True, text=True, timeout=timeout, env=ENV, cwd=os.path.expanduser("~"))
         return r.returncode == 0, r.stdout, r.stderr
-    except Exception as e: return False, "", str(e)
+    except subprocess.TimeoutExpired:
+        return False, "", f"Command timed out after {timeout}s: {' '.join(args)}"
+    except Exception as e:
+        return False, "", f"{type(e).__name__}: {e}"
 
 def run_out(args, timeout=15): return run_sync(args, timeout)[1]
 
-def _spawn(args):
-    log(f"Spawning: play.sh {' '.join(args)}")
-    # Fire-and-forget kill; don't block the HTTP request on it.
-    subprocess.run(["bash", PLAY, "kill-loop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-    subprocess.run(["bash", PLAY, "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-    time.sleep(1)   # Wait for the speaker to actually stop
-    try: logf = open(os.path.expanduser("~/.player/loop.log"), "ab")
-    except: logf = subprocess.DEVNULL
-    proc = subprocess.Popen(["bash", PLAY] + args, start_new_session=True, stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=ENV, cwd=os.path.expanduser("~"))
-    with open(os.path.expanduser("~/.player/loop_pid"), "w") as f: f.write(str(proc.pid))
-    log(f"Started PID {proc.pid}")
-
+def _spawn(args, clear_queues=False):
+    # Serialize starts and invalidate controls queued for the previous playlist.
+    global control_generation
+    with spawn_lock, control_lock:
+        control_generation += 1
+        while True:
+            try:
+                pending = control_queue.get_nowait()
+                if len(pending) > 2 and pending[2] is not None:
+                    try: pending[2].put_nowait((False, "", "Cancelled because a new playlist started"))
+                    except queue.Full: pass
+                control_queue.task_done()
+            except queue.Empty:
+                break
+        log(f"Spawning: play.sh {' '.join(args)}")
+        os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
+        subprocess.run(["bash", PLAY, "kill-loop"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5, env=ENV,
+                       cwd=os.path.expanduser("~"))
+        subprocess.run(["bash", PLAY, "stop"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=8, env=ENV,
+                       cwd=os.path.expanduser("~"))
+        if clear_queues:
+            for queue_name in ("queue.txt", "queue_songs.txt", "day_queue.txt"):
+                queue_path = os.path.expanduser("~/.player/" + queue_name)
+                try: os.remove(queue_path)
+                except FileNotFoundError: pass
+        time.sleep(0.5)
+        log_path = os.path.expanduser("~/.player/loop.log")
+        with open(log_path, "ab") as logf:
+            proc = subprocess.Popen(["bash", PLAY] + args, start_new_session=True,
+                                    stdout=logf, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, env=ENV,
+                                    cwd=os.path.expanduser("~"))
+        with open(os.path.expanduser("~/.player/loop_pid"), "w") as f:
+            f.write(str(proc.pid))
+        log(f"Started PID {proc.pid}")
 _rclone_port = {"port": None, "ts": 0}
 def find_rclone_port():
     now = time.time()
@@ -71,14 +238,27 @@ def find_rclone_port():
 import queue
 
 control_queue = queue.Queue()
+control_lock = threading.Lock()
+control_generation = 0
 
 def control_worker():
     while True:
-        args = control_queue.get()
+        generation, args, result_queue = control_queue.get()
         try:
-            ok, out, err = run_sync(args, timeout=15)
-            if not ok:
-                log(f"Control failed: {args[0]}: {err or out}")
+            with control_lock:
+                if generation != control_generation:
+                    if result_queue is not None:
+                        result_queue.put((False, "", "Control cancelled because playback changed"))
+                    continue
+                command_timeout = 13 if args and args[0] == "setvol" else 15
+                ok, out, err = run_sync(args, timeout=command_timeout)
+                if not ok:
+                    log(f"CONTROL FAILED: {args[0]}: {(err or out).strip()}")
+                else:
+                    detail = (out or "").strip()
+                    log(f"CONTROL OK: {args[0]}" + (f" — {detail}" if detail else ""))
+                if result_queue is not None:
+                    result_queue.put((ok, out, err))
         finally:
             control_queue.task_done()
 
@@ -129,6 +309,25 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             p = urlparse(self.path).path
+            # Playback is a normal player action and must not require a password.
+            # Keep authentication only on administrative changes.
+            public_playback_routes = {
+                '/api/queue-folder', '/api/queue-song', '/api/day-play-all',
+                '/api/clear-queue', '/api/random', '/api/play-one',
+                '/api/play-folder', '/api/setvol', '/api/next', '/api/prev',
+                '/api/pause', '/api/resume', '/api/stop'
+            }
+            admin_routes = {
+                '/api/setip', '/api/admin/logout', '/api/schedule/rule-add',
+                '/api/schedule/rule-toggle', '/api/schedule/rule-delete',
+                '/api/schedule/add', '/api/schedule/remove', '/api/schedule/label',
+                '/api/favorites/create', '/api/favorites/add', '/api/favorites/remove-song',
+                '/api/favorites/delete'
+            }
+            if p in admin_routes and not _is_admin(self):
+                return self._json({'ok': False, 'error': 'Admin authentication required'}, 401)
+            if p not in public_playback_routes and p not in admin_routes and p != '/api/admin/login':
+                return self._json({'ok': False, 'error': 'Unknown API endpoint'}, 404)
             form = parse_qs(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode())
             
             if p == '/api/setip':
@@ -136,36 +335,69 @@ class H(BaseHTTPRequestHandler):
                 import ipaddress
                 try:
                     parsed_ip = ipaddress.ip_address(ip)
-                    if parsed_ip.version != 4 or not str(parsed_ip).startswith("192.168.1."):
-                        return self._json({'ok': False, 'msg': 'IP must be an IPv4 address on 192.168.1.x'}, 400)
-                    ip = str(parsed_ip)
-                    os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
-                    with open(os.path.expanduser("~/.player/device_ip"), "w") as f: f.write(ip + "\n")
-                    play_path = os.path.expanduser("~/play.sh")
-                    with open(play_path, "r") as f: script = f.read()
-                    import re
-                    script = re.sub(r'^DEVICE_IP=.*$', f'DEVICE_IP="{ip}"', script, flags=re.MULTILINE)
-                    with open(play_path, "w") as f: f.write(script)
-                    return self._json({'ok': True, 'msg': 'IP saved'})
-                except Exception as e:
-                    return self._json({'ok': False, 'msg': str(e)}, 500)
-            if p == '/api/queue-folder': 
-                folder = form.get('folder',[''])[0]
+                    if parsed_ip.version != 4 or not parsed_ip.is_private:
+                        return self._json({'ok': False, 'msg': 'Enter a valid private IPv4 address'}, 400)
+                    ok, out, err = run_sync(['setip', str(parsed_ip)], timeout=5)
+                    return self._json({'ok': ok, 'msg': out.strip() if ok else err.strip()}, 200 if ok else 400)
+                except ValueError:
+                    return self._json({'ok': False, 'msg': 'Invalid IPv4 address'}, 400)
+            if p == '/api/queue-folder':
+                folder = form.get('folder',[''])[0].strip()
                 if not folder:
                     return self._json({'error': 'folder required'}, 400)
+                available = [x for x in run_out(['folders'], 20).splitlines() if x]
+                if folder not in available:
+                    return self._json({'error': 'folder not found'}, 404)
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qfile = os.path.expanduser("~/.player/queue.txt")
-                with open(qfile, "a") as f: f.write(folder + "\n")
+                with open(qfile, "a", encoding="utf-8") as f:
+                    f.write(folder + "\n")
                 return self._json({'msg':'Queued'})
 
             if p == '/api/queue-song':
-                folder = form.get('folder',[''])[0]
+                folder = form.get('folder',[''])[0].strip()
                 idx = form.get('index',['0'])[0]
                 if not folder or not idx.isdigit():
-                    return self._json({'error': 'folder and index required'}, 400)
+                    return self._json({'error': 'folder and numeric index required'}, 400)
+                names = [x for x in run_out(['songs', folder], 20).splitlines() if x]
+                if int(idx) >= len(names):
+                    return self._json({'error': 'song index is out of range'}, 404)
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qsfile = os.path.expanduser("~/.player/queue_songs.txt")
-                with open(qsfile, "a") as f: f.write(f"{folder}\t{idx}\n")
+                with open(qsfile, "a", encoding="utf-8") as f:
+                    f.write(f"{folder}\t{idx}\n")
                 return self._json({'msg':'Song queued'})
-
+            if p == '/api/favorites/create':
+                name=form.get('name',[''])[0].strip()
+                if not name or len(name)>60:return self._json({'ok':False,'error':'Folder name must be 1–60 characters'},400)
+                data=_read_favorites()
+                if any(x.get('name','').casefold()==name.casefold() for x in data['folders']):return self._json({'ok':False,'error':'Favorite folder already exists'},409)
+                data['folders'].append({'name':name,'songs':[]});_write_favorites(data)
+                return self._json({'ok':True})
+            if p == '/api/favorites/add':
+                name=form.get('favorite',[''])[0].strip();folder=form.get('folder',[''])[0].strip();raw_index=form.get('index',[''])[0];song_name=form.get('name',[''])[0].strip()
+                if not name or not folder or not raw_index.isdigit():return self._json({'ok':False,'error':'Favorite folder and valid song are required'},400)
+                available=[x for x in run_out(['folders'],20).splitlines() if x]
+                if folder not in available:return self._json({'ok':False,'error':'Source music folder not found'},404)
+                songs=[x for x in run_out(['songs',folder],20).splitlines() if x];idx=int(raw_index)
+                if idx>=len(songs):return self._json({'ok':False,'error':'Song no longer exists in source folder'},404)
+                actual=songs[idx]
+                if song_name and song_name!=actual:return self._json({'ok':False,'error':'Song list changed; refresh Music Library and try again'},409)
+                data=_read_favorites();target=next((x for x in data['folders'] if x.get('name')==name),None)
+                if not target:return self._json({'ok':False,'error':'Favorite folder not found'},404)
+                entry={'folder':folder,'index':idx,'name':actual}
+                if not any(x.get('folder')==folder and x.get('index')==idx for x in target.get('songs',[])):target.setdefault('songs',[]).append(entry)
+                _write_favorites(data);return self._json({'ok':True})
+            if p == '/api/favorites/remove-song':
+                data=_read_favorites();fi=form.get('favorite_index',[''])[0];si=form.get('song_index',[''])[0]
+                if not fi.isdigit() or not si.isdigit() or int(fi)>=len(data['folders']):return self._json({'ok':False,'error':'Invalid favorite selection'},400)
+                songs=data['folders'][int(fi)].get('songs',[])
+                if int(si)>=len(songs):return self._json({'ok':False,'error':'Song not found'},404)
+                songs.pop(int(si));_write_favorites(data);return self._json({'ok':True})
+            if p == '/api/favorites/delete':
+                data=_read_favorites();fi=form.get('favorite_index',[''])[0]
+                if not fi.isdigit() or int(fi)>=len(data['folders']):return self._json({'ok':False,'error':'Favorite folder not found'},404)
+                data['folders'].pop(int(fi));_write_favorites(data);return self._json({'ok':True})
             if p == '/api/admin/login':
                 pw = form.get('password',[''])[0]
                 if pw == ADMIN_PASS:
@@ -178,6 +410,69 @@ class H(BaseHTTPRequestHandler):
             if p == '/api/admin/logout':
                 tok = self.headers.get('X-Admin-Token') or ''
                 ADMIN_TOKENS.discard(tok)
+                return self._json({'ok': True})
+
+            if p == '/api/schedule/rule-add':
+                folder = form.get('folder', [''])[0].strip()
+                day = form.get('day', [''])[0].strip().lower()
+                clock = form.get('time', [''])[0].strip()
+                raw_index = form.get('index', ['folder'])[0].strip()
+                single = raw_index != 'folder'
+                index = raw_index if single else '0'
+                if not folder or day not in ('everyday','monday','tuesday','wednesday','thursday','friday','saturday','sunday'):
+                    return self._json({'ok': False, 'error': 'Choose a folder and valid day'}, 400)
+                if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', clock):
+                    return self._json({'ok': False, 'error': 'Time must be HH:MM'}, 400)
+                if not index.isdigit():
+                    return self._json({'ok': False, 'error': 'Invalid song selection'}, 400)
+                available = [x for x in run_out(['folders'], 20).splitlines() if x]
+                if folder not in available:
+                    return self._json({'ok': False, 'error': 'Folder not found'}, 404)
+                songs = [x for x in run_out(['songs', folder], 20).splitlines() if x]
+                if not songs or int(index) >= len(songs):
+                    return self._json({'ok': False, 'error': 'Selected song is not available'}, 404)
+                import secrets
+                sched = _read_schedule()
+                rules = sched.setdefault('playback_rules', [])
+                if not isinstance(rules, list): rules = sched['playback_rules'] = []
+                all_days = {'monday','tuesday','wednesday','thursday','friday','saturday','sunday'}
+                requested_days = all_days if day == 'everyday' else {day}
+                for existing in rules:
+                    if not isinstance(existing, dict) or not existing.get('enabled', True):
+                        continue
+                    existing_days = all_days if existing.get('day') == 'everyday' else {existing.get('day')}
+                    if existing.get('time') == clock and requested_days.intersection(existing_days):
+                        return self._json({'ok': False, 'error': 'Another enabled schedule already uses this time on an overlapping day'}, 409)
+                rule = {'id': secrets.token_hex(6), 'day': day, 'time': clock,
+                        'folder': folder, 'index': index, 'song': songs[int(index)],
+                        'single': single, 'enabled': True}
+                rules.append(rule)
+                _write_schedule(sched)
+                return self._json({'ok': True, 'rule': rule})
+
+            if p == '/api/schedule/rule-toggle':
+                rule_id = form.get('id', [''])[0].strip()
+                enabled = form.get('enabled', [''])[0].strip().lower() in ('1','true','yes')
+                sched = _read_schedule()
+                for rule in sched.get('playback_rules', []):
+                    if str(rule.get('id')) == rule_id:
+                        rule['enabled'] = enabled
+                        _write_schedule(sched)
+                        return self._json({'ok': True})
+                return self._json({'ok': False, 'error': 'Schedule not found'}, 404)
+
+            if p == '/api/schedule/rule-delete':
+                rule_id = form.get('id', [''])[0].strip()
+                sched = _read_schedule()
+                old = sched.get('playback_rules', [])
+                new = [r for r in old if str(r.get('id')) != rule_id]
+                if len(new) == len(old):
+                    return self._json({'ok': False, 'error': 'Schedule not found'}, 404)
+                sched['playback_rules'] = new
+                _write_schedule(sched)
+                runs = _read_schedule_runs()
+                runs.pop(rule_id, None)
+                _write_schedule_runs(runs)
                 return self._json({'ok': True})
 
             if p == '/api/schedule/add':
@@ -237,6 +532,7 @@ class H(BaseHTTPRequestHandler):
                     return self._json({'error':'no songs found'}, 400)
                 _r.shuffle(all_urls)
                 
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 dayq = os.path.expanduser("~/.player/day_queue.txt")
                 with open(dayq, 'w', encoding='utf-8') as f:
                     for fld, u in all_urls:
@@ -245,8 +541,10 @@ class H(BaseHTTPRequestHandler):
                 return self._json({'msg': 'Playing all folders shuffled', 'count': len(all_urls)})
 
             if p == '/api/clear-queue':
-                qfile = os.path.expanduser("~/.player/queue.txt")
-                if os.path.exists(qfile): os.remove(qfile)
+                for name in ('queue.txt', 'queue_songs.txt', 'day_queue.txt'):
+                    path = os.path.expanduser("~/.player/" + name)
+                    if os.path.exists(path):
+                        os.remove(path)
                 return self._json({'msg':'Cleared'})
 
             if p == '/api/random':
@@ -254,16 +552,24 @@ class H(BaseHTTPRequestHandler):
                 if not folder:
                     return self._json({'error': 'folder required'}, 400)
                 # Mirror play-folder: clear the queue so stale entries don't replay after shuffle ends
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qfile = os.path.expanduser("~/.player/queue.txt")
-                with open(qfile, "w") as f: f.write(folder + "\n")
+                with open(qfile, "w") as f: f.write("")
                 _spawn(['_run', folder, 'random'])
                 return self._json({'msg': 'Shuffled playback started'})
 
-            if p == '/api/play-one': 
-                folder = form.get('folder',[''])[0]
-                if not folder:
-                    return self._json({'error': 'folder required'}, 400)
+            if p == '/api/play-one':
+                folder = form.get('folder',[''])[0].strip()
                 idx = form.get('index',['0'])[0]
+                if not folder or not idx.isdigit():
+                    return self._json({'error': 'folder and numeric index required'}, 400)
+                names = [x for x in run_out(['songs', folder], 20).splitlines() if x]
+                if int(idx) >= len(names):
+                    return self._json({'error': 'song index is out of range'}, 404)
+                qfile = os.path.expanduser("~/.player/queue.txt")
+                os.makedirs(os.path.dirname(qfile), exist_ok=True)
+                with open(qfile, "w", encoding="utf-8") as f:
+                    f.write("")
                 _spawn(['_run', folder, idx])
                 return self._json({'msg':'Playing'})
                 
@@ -271,24 +577,59 @@ class H(BaseHTTPRequestHandler):
                 folder = form.get('folder',[''])[0]
                 if not folder:
                     return self._json({'error': 'folder required'}, 400)
+                os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
                 qfile = os.path.expanduser("~/.player/queue.txt")
-                with open(qfile, "w") as f: f.write(folder + "\n")
+                with open(qfile, "w") as f: f.write("")
                 _spawn(['_run', folder, '0'])
                 return self._json({'msg':'Started'})
                 
             if p in ('/api/setvol','/api/next','/api/prev','/api/pause','/api/resume','/api/stop'):
                 cmd = p.split('/')[-1]
-                args = [cmd, form.get('value',['60'])[0]] if cmd == 'setvol' else [cmd]
-                control_queue.put(args)
-                return self._json({'msg':cmd, 'queued':True})
-                
-            self._json({'error':'unknown'}, 404)
-        except Exception as e: log(f"Error: {e}")
+                log(f"WEB REQUEST: {cmd.upper()}" + (f" value={form.get('value',[''])[0]}" if cmd == 'setvol' else ""))
+                if cmd == 'setvol':
+                    raw_value = form.get('value', [''])[0]
+                    try:
+                        value = int(raw_value)
+                        if value < 0 or value > 100: raise ValueError()
+                    except (TypeError, ValueError):
+                        return self._json({'ok': False, 'error': 'Volume must be a whole number from 0 to 100'}, 400)
+                    result_queue = queue.Queue(maxsize=1)
+                    control_queue.put((control_generation, ['setvol', str(value)], result_queue))
+                    try:
+                        ok, out, err = result_queue.get(timeout=16)
+                    except queue.Empty:
+                        return self._json({'ok': False, 'error': 'Google Home volume command timed out. Check speaker connection and player logs.'}, 504)
+                    if not ok:
+                        detail = (err or out or 'Google Home rejected the volume command').strip()
+                        return self._json({'ok': False, 'error': detail}, 502)
+                    return self._json({'ok': True, 'volume': value, 'msg': out.strip() or f'Volume set to {value}%'})
+                # Wait for the real Cast result for pause/resume. Returning
+                # "queued" made the UI appear successful even if the speaker
+                # rejected the command or the worker timed out.
+                result_queue = queue.Queue(maxsize=1)
+                control_queue.put((control_generation, [cmd], result_queue))
+                try:
+                    ok, out, err = result_queue.get(timeout=16)
+                except queue.Empty:
+                    return self._json({'ok': False, 'error': f'Google Home {cmd} command timed out. Check speaker connection and player logs.'}, 504)
+                if not ok:
+                    detail = (err or out or f'Google Home {cmd} command failed').strip()
+                    return self._json({'ok': False, 'error': detail}, 502)
+                return self._json({'ok': True, 'msg': cmd, 'detail': (out or '').strip()})
+
+            return self._json({'ok': False, 'error':'Unknown API endpoint'}, 404)
+        except Exception as e:
+            log(f"POST {self.path} failed: {type(e).__name__}: {e}")
+            return self._json({'ok': False, 'error': f"{type(e).__name__}: {e}"}, 500)
 
     def do_GET(self):
         try:
             u = urlparse(self.path); p = u.path; q = parse_qs(u.query)
-            
+
+            # Legacy GET setter is also protected in case an older client uses it.
+            if p == '/api/setip' and not _is_admin(self):
+                return self._json({'ok': False, 'error': 'Admin authentication required'}, 401)
+
             if p.startswith('/4/songs') or p.startswith('/songs'): return self.proxy_rclone()
             
             if p == '/': return self._html(open(HTML_PATH).read().replace("__WORKER_URL__", WORKER_URL))
@@ -305,14 +646,33 @@ class H(BaseHTTPRequestHandler):
                     return self._json({'duration': float(dur or 0)})
                 return self._json({'duration': 0})
 
+            if p == '/api/favorites':
+                return self._json(_read_favorites())
+
             if p == '/api/queue-status':
                 qfile = os.path.expanduser("~/.player/queue.txt")
-                queue = []
+                qsfile = os.path.expanduser("~/.player/queue_songs.txt")
+                queued = []
+                folder_items = []
                 if os.path.exists(qfile):
-                    with open(qfile) as f:
-                        queue = [line.strip() for line in f if line.strip()]
-                return self._json({'queue': queue})
-
+                    with open(qfile, encoding="utf-8") as f:
+                        folder_items = [line.strip() for line in f if line.strip()]
+                queued.extend(["Folder: " + folder for folder in folder_items])
+                if os.path.exists(qsfile):
+                    with open(qsfile, encoding="utf-8") as f:
+                        entries = [line.rstrip("\n").split("\t", 1) for line in f if line.strip()]
+                    for parts in entries:
+                        if len(parts) != 2:
+                            continue
+                        folder, idx = parts
+                        try:
+                            names = [x for x in run_out(['songs', folder], 20).splitlines() if x]
+                            song_index = int(idx)
+                            label = names[song_index] if 0 <= song_index < len(names) else "Unknown song"
+                        except Exception:
+                            label = "Unknown song"
+                        queued.append(f"Song: {label} — {folder}")
+                return self._json({'queue': queued})
             if p == '/api/schedule':
                 return self._json(_read_schedule())
 
@@ -323,33 +683,112 @@ class H(BaseHTTPRequestHandler):
                 return self._json(d)
                 
             if p == '/api/getip':
-                # If refresh=1 is passed, force play.sh to run the auto-detect script
-                if q.get('refresh'):
-                    run_out(['getip'], timeout=10) 
-                
-                # Read the freshly saved IP from the file
                 ip_file = os.path.expanduser("~/.player/device_ip")
+                if q.get('refresh'):
+                    # Do not return a stale saved address when discovery fails.
+                    ok, out, err = run_sync(['getip'], timeout=12)
+                    ip = out.strip()
+                    if ok and ip and ip != 'Not Found':
+                        return self._json({'ip': ip, 'source': 'discovery'})
+                    return self._json({'ip': 'Not Found', 'error': (err or 'Google Home not discovered').strip()})
                 if os.path.exists(ip_file):
                     with open(ip_file, 'r') as f:
                         ip = f.read().strip()
-                    return self._json({'ip': ip})
+                    if ip:
+                        return self._json({'ip': ip, 'source': 'saved'})
                 return self._json({'ip': 'Not Found'})
             if p == '/api/setip':
                 ip = q.get('ip',[''])[0].strip()
                 import ipaddress
                 try:
                     parsed_ip = ipaddress.ip_address(ip)
-                    if parsed_ip.version != 4 or not str(parsed_ip).startswith("192.168.1."):
-                        return self._json({'ok': False, 'msg': 'IP must be an IPv4 address on 192.168.1.x'}, 400)
+                    if parsed_ip.version != 4 or not parsed_ip.is_private:
+                        return self._json({'ok': False, 'msg': 'Enter a valid private IPv4 address'}, 400)
                 except ValueError:
                     return self._json({'ok': False, 'msg': 'Invalid IPv4 address'}, 400)
                 ok, out, err = run_sync(['setip', str(parsed_ip)], timeout=5)
                 return self._json({'ok': ok, 'msg': out.strip() if ok else err.strip()}, 200 if ok else 400)
+            if p == '/api/search':
+                term = q.get('q',[''])[0].strip()
+                if not term:
+                    return self._json([])
+                out = run_out(['search', term], timeout=35)
+                paths = [line for line in out.splitlines() if line][:200]
+                grouped = {}
+                for relpath in paths:
+                    if '/' in relpath:
+                        folder, name = relpath.rsplit('/', 1)
+                        # The current browser player exposes root and first-level folders.
+                        if '/' in folder:
+                            continue
+                    else:
+                        folder, name = ROOT_LABEL, relpath
+                    grouped.setdefault(folder, []).append(name)
+                results = []
+                for folder, wanted in grouped.items():
+                    names = run_out(['songs', folder], timeout=20).splitlines()
+                    positions = {}
+                    for idx, name in enumerate(names):
+                        positions.setdefault(name, idx)
+                    for name in wanted:
+                        if name in positions:
+                            results.append({'folder': folder, 'index': positions[name], 'name': name})
+                return self._json(results)
             if p == '/api/folders': return self._json([x for x in run_out(['folders'], 20).strip().split('\n') if x])
+            if p == '/api/playlist':
+                folder = q.get('folder',[''])[0]
+                ok, out, err = run_sync(['playlist', folder], timeout=25)
+                if not ok:
+                    return self._json({'error': (err or 'Unable to load playlist').strip()}, 502)
+                try:
+                    return self._json(json.loads(out))
+                except Exception:
+                    return self._json({'error': 'Invalid playlist response'}, 502)
             if p == '/api/songs': return self._json([x for x in run_out(['songs', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
             if p == '/api/urls': return self._json([x for x in run_out(['urls', q.get('folder',[''])[0]], 20).strip().split('\n') if x])
+            if p == '/api/volume':
+                ok, out, err = run_sync(['getvol'], timeout=8)
+                if not ok:
+                    return self._json({'ok': False, 'error': (err or out or 'Unable to read Google Home volume').strip()}, 502)
+                import re
+                match = re.search(r'(?<![0-9.])(1(?:\.0+)?|0(?:\.\d+)?)(?![0-9.])', out.strip())
+                if not match:
+                    return self._json({'ok': False, 'error': f"Could not understand speaker volume response: {out.strip()[:160]}"}, 502)
+                level = max(0.0, min(1.0, float(match.group(1))))
+                return self._json({'ok': True, 'volume': round(level * 100), 'raw': out.strip()})
+
+            if p == '/api/progress':
+                # Google Home reports its own live media clock as remaining/total.
+                ok, out, err = run_sync(['cast-time'], timeout=6)
+                if not ok:
+                    return self._json({'ok': False, 'error': (err or out or 'Unable to read Cast playback clock').strip()}, 502)
+                import re
+                # go-chromecast versions may report either integer seconds
+                # (e.g. 158s/454s) or clock values (e.g. 38:58/39:33).
+                match = re.search(r'time remaining=(\d+)s/(\d+)s', out)
+                if match:
+                    remaining, total = int(match.group(1)), int(match.group(2))
+                else:
+                    clock_match = re.search(r'time remaining=(\d{1,2}:\d{2})/(\d{1,2}:\d{2})', out)
+                    if not clock_match:
+                        return self._json({'ok': False, 'available': False, 'raw': out.strip()[:240]})
+                    def _clock_seconds(value):
+                        minutes, seconds = value.split(':', 1)
+                        return int(minutes) * 60 + int(seconds)
+                    remaining = _clock_seconds(clock_match.group(1))
+                    total = _clock_seconds(clock_match.group(2))
+                state_match = re.search(r'\((PLAYING|PAUSED|BUFFERING|IDLE)\)', out)
+                state = state_match.group(1) if state_match else 'UNKNOWN'
+                elapsed = max(0, total - remaining)
+                if state not in ('PLAYING','PAUSED','BUFFERING'):
+                    return self._json({'ok': True, 'available': False, 'state': state, 'raw': out.strip()[:240]})
+                return self._json({'ok': True, 'available': True, 'remaining': remaining, 'duration': total, 'elapsed': elapsed, 'position': elapsed, 'state': state, 'raw': out.strip()[:240]})
+
             if p == '/api/status':
-                d = {}; out = run_out(['status'])
+                ok, out, err = run_sync(['status'], timeout=8)
+                if not ok:
+                    return self._json({'ok': False, 'error': (err or out or 'Unable to read player status').strip()}, 502)
+                d = {}
                 for line in out.strip().split('\n'):
                     if ':' in line: k,v = line.split(':',1); d[k.strip()] = v.strip()
                 
@@ -361,16 +800,57 @@ class H(BaseHTTPRequestHandler):
                             d['index'] = f.read().strip()
                     except Exception:
                         pass
+                # Upcoming Songs is derived from the exact order persisted by play.sh.
+                # This also preserves the already-shuffled Day Collection sequence.
+                upcoming = []
+                try:
+                    state_dir = os.path.expanduser("~/.player")
+                    if d.get('playing') == '1' or d.get('paused') == '1':
+                        playlist_path = os.path.join(state_dir, "active_playlist.tsv")
+                        position_path = os.path.join(state_dir, "current_position")
+                        mode_path = os.path.join(state_dir, "active_playlist_mode")
+                        with open(position_path, "r", encoding="utf-8") as f:
+                            current_pos = int(f.read().strip())
+                        with open(mode_path, "r", encoding="utf-8") as f:
+                            playlist_mode = f.read().strip()
+                        with open(playlist_path, "r", encoding="utf-8") as f:
+                            rows = f.read().splitlines()
+                        for row in rows[current_pos + 1:current_pos + 11]:
+                            parts = row.split("\t", 1)
+                            if len(parts) != 2:
+                                continue
+                            if playlist_mode == "day":
+                                song_folder, song_url = parts
+                                song_name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(song_url).path))
+                            else:
+                                song_name, song_url = parts
+                                song_folder = d.get('folder', '')
+                            upcoming.append({"name": song_name, "folder": song_folder})
+                except (OSError, ValueError):
+                    upcoming = []
+                d['upcoming'] = upcoming
                 return self._json(d)
             self.send_error(404)
-        except: pass
+        except Exception as e:
+            log(f"GET {self.path} failed: {type(e).__name__}: {e}")
+            return self._json({'ok': False, 'error': f"{type(e).__name__}: {e}"}, 500)
 
 def _shutdown(s, f):
     print("\n🛑 Shutting down..."); run_sync(['kill-loop'], 3); sys.exit(0)
 
 if __name__ == '__main__':
     signal.signal(signal.SIGINT, _shutdown); signal.signal(signal.SIGTERM, _shutdown)
-    print(f"🕉️ Server running on port {PORT}")
+    print(f"🕉️ Server running on port {PORT}", flush=True)
+    if ADMIN_PASSWORD_CREATED:
+        print("🔐 First-run admin password (save it now): " + ADMIN_PASS, flush=True)
+        print("   It is stored privately at ~/.player/admin_password", flush=True)
+    elif os.environ.get("PLAYER_ADMIN_PASSWORD"):
+        print("🔐 Admin password loaded from PLAYER_ADMIN_PASSWORD", flush=True)
+    print(f"📡 Live playback log: {PLAYER_LOG}", flush=True)
+    threading.Thread(target=tail_player_log, daemon=True, name="player-log-tail").start()
+    threading.Thread(target=_scheduled_playback_loop, daemon=True, name="scheduled-playback").start()
+    log("SCHEDULER READY — Asia/Kolkata time; scheduled playback interrupts current playback")
+    log("WEB SERVER READY — web requests and playback logs will appear here")
     try: ThreadingHTTPServer(('0.0.0.0', PORT), H).serve_forever()
     except KeyboardInterrupt: _shutdown(None, None)
 
