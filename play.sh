@@ -696,6 +696,9 @@ case "$1" in
     duration)    cmd_duration "$2" ;;
     clear-queue) rm -f "$STATE_DIR/queue.txt" "$STATE_DIR/queue_songs.txt" "$STATE_DIR/day_queue.txt" ;;
     battery)     cmd_battery ;;
+    cast-time)
+        cast_retry status
+        ;;
     status)
         echo "folder: $(cat "$FOLDER_FILE")"
         echo "index: $(cat "$INDEX_FILE")"
