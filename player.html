@@ -487,11 +487,9 @@ function setMode(mode){
   document.getElementById('mode-phone').classList.toggle('phone', mode === 'phone');
   if(mode === 'hall'){ $('#audio').pause(); toast('🔊 Hall Speaker'); } 
   else { post('/api/stop'); toast('📱 This Phone'); }
-  refreshHighlight(true); 
-loadStatus();
-refreshCastProgress();
-setInterval(drawProgress, 1000);
-setInterval(refreshCastProgress, 5000);
+  refreshHighlight(true);
+  loadStatus();
+  refreshCastProgress();
 setTimeout(() => { get('/api/battery').then(b => { if(b && b.percentage !== undefined) { $('#bat-pct').textContent = b.percentage + '%'; } }); }, 1000);
 }
 
@@ -780,6 +778,7 @@ async function loadStatus(forceScroll = false){
       renderUpcoming(j.upcoming || []);
       applyPlayingHighlight(j.folder, j.index, forceScroll);
     } else if(j.paused === '1'){
+      renderUpcoming(j.upcoming || []);
       $('#pp-btn').textContent = '\u25B6';
       $('#np-art').textContent = '\uD83C\uDFB5';
     } else if(j.playing === '0'){
@@ -989,6 +988,9 @@ $('#q').addEventListener('input', () => {
 });
 
 loadStatus();
+if(MODE !== 'phone') refreshCastProgress();
+setInterval(drawProgress, 1000);
+setInterval(() => { if(MODE !== 'phone') refreshCastProgress(); }, 5000);
 setTimeout(() => { get('/api/battery').then(b => { if(b && b.percentage !== undefined) { $('#bat-pct').textContent = b.percentage + '%'; } }); }, 1000);
 setInterval(() => { if(!document.hidden) 
 loadStatus();
@@ -1316,6 +1318,7 @@ loadStatus = async function(force){
       const j = await get('/api/status');
       if(j.playing === '1'){
         updateNowPlaying(j.file, j.folder, true);
+        renderUpcoming(j.upcoming || []);
         let foundDay = null;
         DAYS.forEach(d => {
           const fs = d.key==='extra' ? (SCHEDULE.extra?.folders||[]) : (SCHEDULE[d.key]||[]);
@@ -1324,7 +1327,11 @@ loadStatus = async function(force){
         PLAYING_DAY = foundDay;
         PLAYING_DAY_FOLDER = j.folder;
         renderDays();
+      } else if(j.paused === '1'){
+        renderUpcoming(j.upcoming || []);
+        $('#pp-btn').textContent = '\u25B6';
       } else if(j.playing === '0' && (Date.now()-LAST_PLAY_REQUEST) > 12000){
+        renderUpcoming([]);
         updateNowPlaying(null, null, false);
         PLAYING_DAY = null; PLAYING_DAY_FOLDER = null;
         renderDays();
