@@ -182,7 +182,7 @@ cast_play_fast() {
     local url="$1" load_pid status attempt rc
     # Accept either a raw URL or a Markdown link copied from a UI/log.
     if [[ "$url" =~ ^\[([^]]+)\]\((https?://[^)]+)\)$ ]]; then
-        url="\${BASH_REMATCH[2]}"
+        url="${BASH_REMATCH[2]}"
     fi
     if [[ ! "$url" =~ ^https?:// ]]; then
         player_log "CAST LOAD ERROR: invalid stream URL"
