@@ -208,6 +208,7 @@ cancel_pending_cast_load() {
 cast_play_fast() {
     local url="$1" rc refreshed_ip
     local markdown_url_re='^\[([^]]+)\]\((https?://[^)]+)\)$'
+    if [[ "$url" =~ $markdown_url_re ]]; then
         url="${BASH_REMATCH[2]}"
     fi
     if [[ ! "$url" =~ ^https?:// ]]; then
