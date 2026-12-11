@@ -236,6 +236,25 @@ cast_vol() {
 
 key_of() { echo -n "$1" | md5sum | cut -d' ' -f1; }
 
+get_stream_base_url() {
+    local local_ip=""
+    if [ -n "$DEVICE_IP" ] && command -v ip >/dev/null 2>&1; then
+        local_ip=$(ip route get "$DEVICE_IP" 2>/dev/null | awk '{
+            for (i=1; i<=NF; i++) if ($i=="src") {print $(i+1); exit}
+        }')
+    fi
+    if [ -z "$local_ip" ] && command -v ip >/dev/null 2>&1; then
+        local_ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{
+            for (i=1; i<=NF; i++) if ($i=="src") {print $(i+1); exit}
+        }')
+    fi
+    if [[ "$local_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        printf 'http://%s:%s' "$local_ip" "${PLAYER_RCLONE_HTTP_PORT:-8080}"
+    else
+        printf '%s' "$BASE_URL"
+    fi
+}
+
 build_cache() {
     local folder="$1" key out tmp rpath
     key=$(key_of "$folder")
@@ -244,23 +263,31 @@ build_cache() {
     rpath="${REMOTE}:${BASE_PATH}/${folder}/"
     [ "$folder" = "$ROOT_LABEL" ] && rpath="${REMOTE}:${BASE_PATH}/"
 
+    local stream_base stream_prefix
+    stream_base="$(get_stream_base_url)"
+    if [[ "$stream_base" == http://* ]]; then
+        stream_prefix=""
+    else
+        stream_prefix="$BASE_PATH"
+    fi
     if ! rclone --config "$RCLONE_CFG" lsf "$rpath" --files-only 2>/dev/null | \
-        FOLDER="$folder" BASE_URL="$BASE_URL" BASE_PATH="$BASE_PATH" ROOT_LABEL="$ROOT_LABEL" python3 -c '
+        FOLDER="$folder" BASE_URL="$stream_base" URL_PATH_PREFIX="$stream_prefix" ROOT_LABEL="$ROOT_LABEL" python3 -c '
 import os, sys, urllib.parse, re
 folder = os.environ["FOLDER"]
 base = os.environ["BASE_URL"]
-prefix = os.environ["BASE_PATH"]
+prefix = os.environ["URL_PATH_PREFIX"].strip("/")
 root = os.environ["ROOT_LABEL"]
 rows = []
 for line in sys.stdin:
     name = line.rstrip("\n")
     if not name: continue
     encoded_name = urllib.parse.quote(name, safe="")
+    path_prefix = f"/{prefix}" if prefix else ""
     if folder == root:
-        url = f"{base}/{prefix}/{encoded_name}"
+        url = f"{base}{path_prefix}/{encoded_name}"
     else:
         encoded_folder = urllib.parse.quote(folder, safe="")
-        url = f"{base}/{prefix}/{encoded_folder}/{encoded_name}"
+        url = f"{base}{path_prefix}/{encoded_folder}/{encoded_name}"
     def natural_key(value):
         return [int(part) if part.isdigit() else part.casefold()
                 for part in re.split(r"(\d+)", value)]
@@ -277,6 +304,13 @@ for name, url in rows:
 ensure_cache() {
     local folder="$1" force="$2"
     local out="$CACHE_DIR/songs_$(key_of "$folder").tsv"
+    local stream_base previous_stream_base
+    stream_base="$(get_stream_base_url)"
+    previous_stream_base="$(cat "$STATE_DIR/stream_base_url" 2>/dev/null)"
+    if [ "$stream_base" != "$previous_stream_base" ]; then
+        force="refresh"
+        printf '%s\n' "$stream_base" > "$STATE_DIR/stream_base_url"
+    fi
     if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt $CACHE_TTL ]; then
         if ! build_cache "$folder"; then
             # If the network is down, keep using the last complete cache.
