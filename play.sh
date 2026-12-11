@@ -208,10 +208,11 @@ cancel_pending_cast_load() {
 cast_play_fast() {
     local url="$1" rc refreshed_ip
     # Normalize plain URLs and legacy Markdown-wrapped URLs before Cast.
-    if [[ "$url" =~ ^\\[.*\\]\\((https?://[^)]*)\\)$ ]]; then
+    if [[ "$url" =~ ^\[.*\]\((https?://[^)]*)\)$ ]]; then
         url="${BASH_REMATCH[1]}"
     fi
-    url="${url//
+    url="${url//$'\r'/}"
+    if [[ ! "$url" =~ ^https?://[^[:space:]]+$ ]]; then
         player_log "CAST LOAD ERROR: invalid stream URL"
         return 2
     fi
