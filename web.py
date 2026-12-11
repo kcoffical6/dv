@@ -641,10 +641,12 @@ class H(BaseHTTPRequestHandler):
                 # need a Cast network round-trip. Run them directly so a slow
                 # pause/volume command cannot block navigation behind the worker.
                 if cmd in ("next", "prev"):
-                    ok, out, err = run_sync([cmd], timeout=3)
+                    ok, out, err = run_sync([cmd], timeout=6)
                     if not ok:
                         detail = (err or out or f'{cmd} request failed').strip()
+                        log(f"WEB CONTROL FAILED: {cmd.upper()}: {detail}")
                         return self._json({'ok': False, 'error': detail}, 502)
+                    log(f"WEB CONTROL ACCEPTED: {cmd.upper()}")
                     return self._json({'ok': True, 'msg': cmd, 'detail': (out or '').strip()})
 
                 # Wait for the real Cast result for pause/resume. Returning
