@@ -195,8 +195,6 @@ cancel_pending_cast_load() {
 }
 cast_play_fast() {
     local url="$1" rc
-    # Keep the regex in a variable: unquoted regex syntax containing
-    # parentheses can be parsed incorrectly by Bash on some Termux builds.
     local markdown_url_re='^\[([^]]+)\]\((https?://[^)]+)\)
     if [[ ! "$url" =~ ^https?:// ]]; then
         player_log "CAST LOAD ERROR: invalid stream URL"
@@ -497,6 +495,7 @@ kill_loop() {
     fi
     rm -f "$LOOP_PID_FILE" "$SIG_NEXT" "$SIG_PREV" "$SIG_STOP" "$PAUSED_FILE"
 }
+
 run_loop() {
     local folder="$1" start="$2" single="${3:-0}" no_queue="${4:-0}"
     ensure_cache "$folder" || {
@@ -996,7 +995,8 @@ ensure_cache() {
     local folder="$1" force="$2"
     local out="$CACHE_DIR/songs_$(key_of "$folder").tsv"
     local stream_base previous_stream_base
-    stream_base="$(get_stream_base_url)"    previous_stream_base="$(cat "$STATE_DIR/stream_base_url" 2>/dev/null)"
+    stream_base="$(get_stream_base_url)"
+    previous_stream_base="$(cat "$STATE_DIR/stream_base_url" 2>/dev/null)"
     if [ "$stream_base" != "$previous_stream_base" ]; then
         force="refresh"
         printf '%s\n' "$stream_base" > "$STATE_DIR/stream_base_url"
@@ -1495,6 +1495,7 @@ case "$1" in
                     continue
                 fi
             fi
+
             seen_active=0; misses=0; startup_checks=0; load_retries=0; status=""
             remaining=""; end_checks=0
             while true; do
@@ -1994,7 +1995,8 @@ run_loop() {
                     if [ "$remaining" -le 1 ]; then
                         end_checks=$((end_checks+1))
                         if [ "$end_checks" -ge 2 ]; then
-                            player_log "TRACK END: Google Home reports ${remaining}s remaining; advancing from '$name'"                            i=$((i+1)); break
+                            player_log "TRACK END: Google Home reports ${remaining}s remaining; advancing from '$name'"
+                            i=$((i+1)); break
                         fi
                     else
                         end_checks=0
@@ -2241,6 +2243,7 @@ case "$1" in
         ;;
     kill-loop)   kill_loop ;;
 esac
+
     if [[ "$url" =~ $markdown_url_re ]]; then
         url="${BASH_REMATCH[2]}"
     fi
@@ -2543,6 +2546,7 @@ kill_loop() {
     fi
     rm -f "$LOOP_PID_FILE" "$SIG_NEXT" "$SIG_PREV" "$SIG_STOP" "$PAUSED_FILE"
 }
+
 run_loop() {
     local folder="$1" start="$2" single="${3:-0}" no_queue="${4:-0}"
     ensure_cache "$folder" || {
@@ -3042,7 +3046,8 @@ ensure_cache() {
     local folder="$1" force="$2"
     local out="$CACHE_DIR/songs_$(key_of "$folder").tsv"
     local stream_base previous_stream_base
-    stream_base="$(get_stream_base_url)"    previous_stream_base="$(cat "$STATE_DIR/stream_base_url" 2>/dev/null)"
+    stream_base="$(get_stream_base_url)"
+    previous_stream_base="$(cat "$STATE_DIR/stream_base_url" 2>/dev/null)"
     if [ "$stream_base" != "$previous_stream_base" ]; then
         force="refresh"
         printf '%s\n' "$stream_base" > "$STATE_DIR/stream_base_url"
@@ -3541,6 +3546,7 @@ case "$1" in
                     continue
                 fi
             fi
+
             seen_active=0; misses=0; startup_checks=0; load_retries=0; status=""
             remaining=""; end_checks=0
             while true; do
@@ -4040,7 +4046,8 @@ run_loop() {
                     if [ "$remaining" -le 1 ]; then
                         end_checks=$((end_checks+1))
                         if [ "$end_checks" -ge 2 ]; then
-                            player_log "TRACK END: Google Home reports ${remaining}s remaining; advancing from '$name'"                            i=$((i+1)); break
+                            player_log "TRACK END: Google Home reports ${remaining}s remaining; advancing from '$name'"
+                            i=$((i+1)); break
                         fi
                     else
                         end_checks=0
