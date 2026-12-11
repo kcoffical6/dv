@@ -632,7 +632,7 @@ run_loop() {
                 startup_checks=$((startup_checks+1))
                 if [ "$startup_checks" -ge 15 ]; then
                     load_retries=$((load_retries+1))
-                    if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                    if [ "$load_retries" -le 2 ] && cast_play_fast "$url"; then
                         startup_checks=0
                     else
                         player_log "PLAYBACK ERROR: track never became active after retries: $name"
@@ -848,7 +848,7 @@ case "$1" in
                     startup_checks=$((startup_checks+1))
                     if [ "$startup_checks" -ge 15 ]; then
                         load_retries=$((load_retries+1))
-                        if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                        if [ "$load_retries" -le 2 ] && cast_play_fast "$url"; then
                             startup_checks=0
                         else
                             echo "[$(date '+%H:%M:%S')] Day queue track never became active: $name" >> "$STATE_DIR/loop.log"
@@ -1317,7 +1317,7 @@ run_loop() {
                 startup_checks=$((startup_checks+1))
                 if [ "$startup_checks" -ge 15 ]; then
                     load_retries=$((load_retries+1))
-                    if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                    if [ "$load_retries" -le 2 ] && cast_play_fast "$url"; then
                         startup_checks=0
                     else
                         player_log "PLAYBACK ERROR: track never became active after retries: $name"
@@ -1533,7 +1533,7 @@ case "$1" in
                     startup_checks=$((startup_checks+1))
                     if [ "$startup_checks" -ge 15 ]; then
                         load_retries=$((load_retries+1))
-                        if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                        if [ "$load_retries" -le 2 ] && cast_play_fast "$url"; then
                             startup_checks=0
                         else
                             echo "[$(date '+%H:%M:%S')] Day queue track never became active: $name" >> "$STATE_DIR/loop.log"
@@ -2006,7 +2006,7 @@ run_loop() {
                 startup_checks=$((startup_checks+1))
                 if [ "$startup_checks" -ge 15 ]; then
                     load_retries=$((load_retries+1))
-                    if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                    if [ "$load_retries" -le 2 ] && cast_play_fast "$url"; then
                         startup_checks=0
                     else
                         player_log "PLAYBACK ERROR: track never became active after retries: $name"
@@ -2222,7 +2222,7 @@ case "$1" in
                     startup_checks=$((startup_checks+1))
                     if [ "$startup_checks" -ge 15 ]; then
                         load_retries=$((load_retries+1))
-                        if [ "$load_retries" -le 2 ] && cast_play "$url"; then
+                        if [ "$load_retries" -le 2 ] && cast_play_fast "$url"; then
                             startup_checks=0
                         else
                             echo "[$(date '+%H:%M:%S')] Day queue track never became active: $name" >> "$STATE_DIR/loop.log"
