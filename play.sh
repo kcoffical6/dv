@@ -310,18 +310,34 @@ for name, url in rows:
 ensure_cache() {
     local folder="$1" force="$2"
     local out="$CACHE_DIR/songs_$(key_of "$folder").tsv"
-    local stream_base previous_stream_base
+    local stream_base previous_stream_base age refresh_lock
     stream_base="$(get_stream_base_url)"
     previous_stream_base="$(cat "$STATE_DIR/stream_base_url" 2>/dev/null)"
     if [ "$stream_base" != "$previous_stream_base" ]; then
+        # URLs contain the LAN server address; never serve an old cache after it changes.
         force="refresh"
         printf '%s\n' "$stream_base" > "$STATE_DIR/stream_base_url"
     fi
-    if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt $CACHE_TTL ]; then
+
+    if [ "$force" = "refresh" ] || [ ! -s "$out" ]; then
         if ! build_cache "$folder"; then
-            # If the network is down, keep using the last complete cache.
             [ -s "$out" ] && return 0
             return 1
+        fi
+        return 0
+    fi
+
+    age=$(( $(date +%s) - $(stat -c %Y "$out" 2>/dev/null || echo 0) ))
+    if [ "$age" -gt "$CACHE_TTL" ]; then
+        # Serve the last complete playlist immediately; refresh it atomically in background.
+        refresh_lock="${out}.refresh.lock"
+        if mkdir "$refresh_lock" 2>/dev/null; then
+            (
+                if ! build_cache "$folder"; then
+                    player_log "CACHE REFRESH WARNING: keeping previous playlist for '$folder'"
+                fi
+                rmdir "$refresh_lock" 2>/dev/null
+            ) >/dev/null 2>&1 </dev/null &
         fi
     fi
     return 0
