@@ -213,7 +213,8 @@ cast_play_fast() {
         url="${BASH_REMATCH[1]}"
     fi
     # Strip carriage returns that can arrive from cached or pasted URLs.
-    url="${url//
+    url="$(printf '%s' "$url" | tr -d '\r')"
+    if [[ ! "$url" =~ ^https?://[^[:space:]]+$ ]]; then
         player_log "CAST LOAD ERROR: invalid stream URL"
         return 2
     fi
