@@ -616,6 +616,16 @@ class H(BaseHTTPRequestHandler):
                         detail = (err or out or 'Google Home rejected the volume command').strip()
                         return self._json({'ok': False, 'error': detail}, 502)
                     return self._json({'ok': True, 'volume': value, 'msg': out.strip() or f'Volume set to {value}%'})
+                # Next/Previous only write a local control flag; they do not
+                # need a Cast network round-trip. Run them directly so a slow
+                # pause/volume command cannot block navigation behind the worker.
+                if cmd in ("next", "prev"):
+                    ok, out, err = run_sync([cmd], timeout=3)
+                    if not ok:
+                        detail = (err or out or f'{cmd} request failed').strip()
+                        return self._json({'ok': False, 'error': detail}, 502)
+                    return self._json({'ok': True, 'msg': cmd, 'detail': (out or '').strip()})
+
                 # Wait for the real Cast result for pause/resume. Returning
                 # "queued" made the UI appear successful even if the speaker
                 # rejected the command or the worker timed out.
