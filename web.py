@@ -204,18 +204,36 @@ def _spawn(args, clear_queues=False):
                 break
         log(f"Spawning: play.sh {' '.join(args)}")
         os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
-        subprocess.run(["bash", PLAY, "kill-loop"], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=5, env=ENV,
-                       cwd=os.path.expanduser("~"))
-        subprocess.run(["bash", PLAY, "stop"], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=8, env=ENV,
-                       cwd=os.path.expanduser("~"))
+        # Only stop the Cast device when a previous playback loop is genuinely alive.
+        # On a fresh/idle start, a STOP request can add several seconds of needless delay.
+        pid_path = os.path.expanduser("~/.player/loop_pid")
+        old_loop_running = False
+        try:
+            with open(pid_path, "r") as pid_file:
+                old_pid = int(pid_file.read().strip())
+            os.kill(old_pid, 0)
+            old_loop_running = True
+        except (OSError, ValueError):
+            old_loop_running = False
+
+        if old_loop_running:
+            subprocess.run(["bash", PLAY, "kill-loop"], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=5, env=ENV,
+                           cwd=os.path.expanduser("~"))
+            subprocess.run(["bash", PLAY, "stop"], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=8, env=ENV,
+                           cwd=os.path.expanduser("~"))
+        else:
+            try: os.remove(pid_path)
+            except FileNotFoundError: pass
+
         if clear_queues:
             for queue_name in ("queue.txt", "queue_songs.txt", "day_queue.txt"):
                 queue_path = os.path.expanduser("~/.player/" + queue_name)
                 try: os.remove(queue_path)
                 except FileNotFoundError: pass
-        time.sleep(0.5)
+        if old_loop_running:
+            time.sleep(0.15)
         log_path = os.path.expanduser("~/.player/loop.log")
         with open(log_path, "ab") as logf:
             proc = subprocess.Popen(["bash", PLAY] + args, start_new_session=True,
