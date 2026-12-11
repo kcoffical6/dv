@@ -175,12 +175,19 @@ cast_retry() {
 
 cast_play()   { cast_retry load "$1" >/dev/null 2>&1; }
 
-# Send the load request in the background while checking the speaker. Some
-# go-chromecast load calls wait for a response even after Google Home has
-# already started buffering; don't resend a URL just because that CLI timed out.
+# A Cast load can wait on its own response for several seconds. Keep it
+# asynchronous so Next/Previous are checked by the playback loop immediately.
+CAST_LOAD_PID=""
+cancel_pending_cast_load() {
+    if [ -n "$CAST_LOAD_PID" ] && kill -0 "$CAST_LOAD_PID" 2>/dev/null; then
+        pkill -TERM -P "$CAST_LOAD_PID" 2>/dev/null || true
+        kill -TERM "$CAST_LOAD_PID" 2>/dev/null || true
+        player_log "CAST LOAD: cancelled pending CLI request for navigation"
+    fi
+    CAST_LOAD_PID=""
+}
 cast_play_fast() {
-    local url="$1" load_pid status attempt rc
-    # Accept either a raw URL or a Markdown link copied from a UI/log.
+    local url="$1" rc
     if [[ "$url" =~ ^\[([^]]+)\]\((https?://[^)]+)\)$ ]]; then
         url="${BASH_REMATCH[2]}"
     fi
@@ -188,38 +195,21 @@ cast_play_fast() {
         player_log "CAST LOAD ERROR: invalid stream URL"
         return 2
     fi
+
+    cancel_pending_cast_load
     cast_retry load "$url" >/dev/null 2>&1 &
-    load_pid=$!
-
-    for attempt in {1..10}; do
-        if ! kill -0 "$load_pid" 2>/dev/null; then
-            wait "$load_pid"
-            rc=$?
-            if [ "$rc" -eq 0 ]; then return 0; fi
-            break
-        fi
-
-        sleep 1
-        status="$(cast_status)"
-        if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
-            player_log "CAST LOAD ACCEPTED: Google Home is active; skipping duplicate load"
-            # The Cast device has accepted the URL. The CLI may still be
-            # waiting for its own response; leave its bounded timeout in place.
-            return 0
-        fi
-    done
-
-    # One final status check catches a load that became active at the same
-    # moment the command timed out.
-    status="$(cast_status)"
-    if printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
-        player_log "CAST LOAD ACCEPTED: Google Home became active after load response"
-        return 0
+    CAST_LOAD_PID=$!
+    # Give the CLI a brief opportunity to send the Cast request, but never
+    # wait for its slow response. The playback loop monitors actual status.
+    sleep 0.25
+    if ! kill -0 "$CAST_LOAD_PID" 2>/dev/null; then
+        wait "$CAST_LOAD_PID"
+        rc=$?
+        CAST_LOAD_PID=""
+        return "$rc"
     fi
-
-    wait "$load_pid" 2>/dev/null
-    rc=$?
-    return "$rc"
+    player_log "CAST LOAD: request dispatched; monitoring playback asynchronously"
+    return 0
 }
 
 cast_pause()  { cast_retry pause >/dev/null 2>&1; }
@@ -599,6 +589,7 @@ run_loop() {
             if consume_control "$SIG_NEXT"; then
                 local old_i="$i"
                 i=$((i+1))
+                cancel_pending_cast_load
                 player_log "NEXT received during playback: index $old_i -> $i"
                 if [ "$i" -ge "$total" ]; then
                     player_log "NEXT: end of playlist reached; stopping Google Home"
@@ -609,10 +600,11 @@ run_loop() {
             if consume_control "$SIG_PREV"; then
                 local old_i="$i"
                 i=$((i-1)); [ "$i" -lt 0 ] && i=0
+                cancel_pending_cast_load
                 player_log "PREVIOUS received during playback: index $old_i -> $i"
                 break
             fi
-            if [ -f "$PAUSED_FILE" ]; then sleep 1; continue; fi
+            if [ -f "$PAUSED_FILE" ]; then sleep 0.2; continue; fi
 
             status="$(cast_status)"
             if [ -z "$status" ]; then
@@ -648,7 +640,7 @@ run_loop() {
                     fi
                 fi
             fi
-            sleep 1
+            sleep 0.2
         done
         [ "$single" = "1" ] && break
     done
