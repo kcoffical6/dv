@@ -134,6 +134,9 @@ def _is_admin(handler):
 WORKER_URL = "https://rclone-proxy.render-left067.workers.dev"
 RCLONE_HTTP_PORT = int(os.environ.get("PLAYER_RCLONE_HTTP_PORT", "8080"))
 RCLONE_CONFIG = os.environ.get("RCLONE_CONFIG", "/sdcard/Download/rclone.conf")
+RCLONE_REMOTE = os.environ.get("PLAYER_RCLONE_REMOTE", "box").strip() or "box"
+RCLONE_PATH = os.environ.get("PLAYER_RCLONE_PATH", "").strip("/")
+RCLONE_ROOT = f"{RCLONE_REMOTE}:{RCLONE_PATH}"
 _RCLONE_HTTP_PROC = None
 ROOT_LABEL = "🎵 (Root Songs)"
 ENV = {**os.environ, "PATH": "/data/data/com.termux/files/usr/bin:" + os.path.expanduser("~/go/bin") + ":" + os.environ.get("PATH","")}
@@ -869,7 +872,7 @@ def _shutdown(s, f):
     sys.exit(0)
 
 def start_local_rclone_server():
-    """Expose the configured Drive songs root directly to Chromecast devices on the LAN."""
+    """Expose the configured rclone music root directly to Chromecast devices on the LAN."""
     global _RCLONE_HTTP_PROC
     os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
     try:
@@ -884,12 +887,12 @@ def start_local_rclone_server():
     except Exception:
         pass
 
-    log(f"Starting local rclone audio server on 0.0.0.0:{RCLONE_HTTP_PORT} (root 4:4/songs)")
+    log(f"Starting local rclone audio server on 0.0.0.0:{RCLONE_HTTP_PORT} (root {RCLONE_ROOT})")
     log_path = os.path.expanduser("~/.player/rclone-http.log")
     log_file = open(log_path, "ab")
     try:
         _RCLONE_HTTP_PROC = subprocess.Popen(
-            ["rclone", "--config", RCLONE_CONFIG, "serve", "http", "4:4/songs",
+            ["rclone", "--config", RCLONE_CONFIG, "serve", "http", RCLONE_ROOT,
              "--addr", f"0.0.0.0:{RCLONE_HTTP_PORT}", "--read-only"],
             stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
             env=ENV, cwd=os.path.expanduser("~"), start_new_session=True
