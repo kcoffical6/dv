@@ -494,7 +494,14 @@ request_control() {
     while ! mkdir "$lock" 2>/dev/null; do
         owner=$(cat "$lock/pid" 2>/dev/null)
         if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$lock" 2>/dev/null; continue; fi
-        tries=$((tries+1)); [ "$tries" -gt 200 ] && { player_log "CONTROL ERROR: timed out acquiring request lock for $file"; return 1; }
+        # A process can be killed between mkdir and writing pid. Only remove
+        # an empty lock directory after it has been abandoned for 5+ seconds.
+        if [ -z "$owner" ]; then
+            now=$(date +%s)
+            lock_mtime=$(stat -c %Y "$lock" 2>/dev/null || echo "$now")
+            if [ $((now-lock_mtime)) -ge 5 ] && rmdir "$lock" 2>/dev/null; then continue; fi
+        fi
+        tries=$((tries+1)); [ "$tries" -gt 500 ] && { player_log "CONTROL ERROR: timed out acquiring request lock for $file"; return 1; }
         sleep 0.01
     done
     printf '%s\n' "$$" > "$lock/pid"
@@ -514,7 +521,13 @@ consume_control() {
     while ! mkdir "$lock" 2>/dev/null; do
         owner=$(cat "$lock/pid" 2>/dev/null)
         if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$lock" 2>/dev/null; continue; fi
-        tries=$((tries+1)); [ "$tries" -gt 100 ] && return 1
+        # Recover an abandoned empty lock without racing a newly-created one.
+        if [ -z "$owner" ]; then
+            now=$(date +%s)
+            lock_mtime=$(stat -c %Y "$lock" 2>/dev/null || echo "$now")
+            if [ $((now-lock_mtime)) -ge 5 ] && rmdir "$lock" 2>/dev/null; then continue; fi
+        fi
+        tries=$((tries+1)); [ "$tries" -gt 500 ] && return 1
         sleep 0.01
     done
     printf '%s\n' "$$" > "$lock/pid"
@@ -628,7 +641,7 @@ run_loop() {
         fi
 
         local seen_active=0 misses=0 startup_checks=0 load_retries=0 status
-        local remaining="" end_checks=0
+        local remaining="" end_checks=0 startup_failure_logged=0
         while true; do
             if [ -f "$SIG_STOP" ]; then
                 rm -f "$SIG_STOP" "$SIG_NEXT" "$SIG_PREV"
@@ -658,7 +671,7 @@ run_loop() {
             if [ -z "$status" ]; then
                 player_log "CAST STATUS: empty response; waiting for Google Home"
             elif printf '%s' "$status" | grep -Eiq 'PLAYING|BUFFERING|PAUSED'; then
-                seen_active=1; misses=0; startup_checks=0
+                seen_active=1; misses=0; startup_checks=0; startup_failure_logged=0
                 remaining="$(cast_remaining_seconds "$status")"
                 if printf '%s' "$status" | grep -Fq '(PLAYING)' && [[ "$remaining" =~ ^[0-9]+$ ]]; then
                     if [ "$remaining" -le 1 ]; then
@@ -679,12 +692,24 @@ run_loop() {
             else
                 startup_checks=$((startup_checks+1))
                 if [ "$startup_checks" -ge 15 ]; then
-                    load_retries=$((load_retries+1))
-                    if [ "$load_retries" -le 2 ] && cast_play_fast "$url"; then
-                        startup_checks=0
+                    if [ "$load_retries" -lt 2 ]; then
+                        load_retries=$((load_retries+1))
+                        if cast_play_fast "$url"; then
+                            player_log "CAST LOAD RETRY: attempt $load_retries for '$name'"
+                            startup_checks=0
+                        else
+                            player_log "CAST LOAD RETRY FAILED: attempt $load_retries for '$name'; keeping current track"
+                            startup_checks=0
+                        fi
                     else
-                        player_log "PLAYBACK ERROR: track never became active after retries: $name"
-                        i=$((i+1)); break
+                        # Never advance the playlist just because Cast did not
+                        # confirm startup. Wait for recovery or an explicit
+                        # Next/Previous/Stop request instead of skipping songs.
+                        if [ "$startup_failure_logged" -eq 0 ]; then
+                            player_log "PLAYBACK WAITING: '$name' did not become active; holding this track for Cast recovery or manual navigation"
+                            startup_failure_logged=1
+                        fi
+                        startup_checks=0
                     fi
                 fi
             fi
