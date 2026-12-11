@@ -132,6 +132,9 @@ def _is_admin(handler):
     return tok and tok in ADMIN_TOKENS
 
 WORKER_URL = "https://rclone-proxy.render-left067.workers.dev"
+RCLONE_HTTP_PORT = int(os.environ.get("PLAYER_RCLONE_HTTP_PORT", "8080"))
+RCLONE_CONFIG = os.environ.get("RCLONE_CONFIG", "/sdcard/Download/rclone.conf")
+_RCLONE_HTTP_PROC = None
 ROOT_LABEL = "🎵 (Root Songs)"
 ENV = {**os.environ, "PATH": "/data/data/com.termux/files/usr/bin:" + os.path.expanduser("~/go/bin") + ":" + os.environ.get("PATH","")}
 
@@ -291,7 +294,17 @@ class H(BaseHTTPRequestHandler):
         try:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
             headers = {h: self.headers[h] for h in ('Range','User-Agent','Accept') if h in self.headers}
-            rpath = self.path[2:] if self.path.startswith("/4/") else self.path
+            parsed = urlparse(self.path)
+            rpath = parsed.path
+            for prefix in ("/4/songs", "/songs"):
+                if rpath == prefix:
+                    rpath = "/"
+                    break
+                if rpath.startswith(prefix + "/"):
+                    rpath = rpath[len(prefix):]
+                    break
+            if parsed.query:
+                rpath += "?" + parsed.query
             conn.request(self.command, rpath, headers=headers)
             resp = conn.getresponse()
             self.send_response(resp.status)
@@ -836,7 +849,64 @@ class H(BaseHTTPRequestHandler):
             return self._json({'ok': False, 'error': f"{type(e).__name__}: {e}"}, 500)
 
 def _shutdown(s, f):
-    print("\n🛑 Shutting down..."); run_sync(['kill-loop'], 3); sys.exit(0)
+    global _RCLONE_HTTP_PROC
+    print("\n🛑 Shutting down...")
+    run_sync(['kill-loop'], 3)
+    if _RCLONE_HTTP_PROC is not None and _RCLONE_HTTP_PROC.poll() is None:
+        _RCLONE_HTTP_PROC.terminate()
+        try: _RCLONE_HTTP_PROC.wait(timeout=4)
+        except subprocess.TimeoutExpired: _RCLONE_HTTP_PROC.kill()
+    sys.exit(0)
+
+def start_local_rclone_server():
+    """Expose the configured Drive songs root directly to Chromecast devices on the LAN."""
+    global _RCLONE_HTTP_PROC
+    os.makedirs(os.path.expanduser("~/.player"), exist_ok=True)
+    try:
+        probe = http.client.HTTPConnection("127.0.0.1", RCLONE_HTTP_PORT, timeout=1.5)
+        probe.request("HEAD", "/")
+        response = probe.getresponse()
+        response.read()
+        probe.close()
+        if response.status < 500:
+            log(f"LOCAL AUDIO SERVER READY — reusing HTTP listener on port {RCLONE_HTTP_PORT}")
+            return True
+    except Exception:
+        pass
+
+    log(f"Starting local rclone audio server on 0.0.0.0:{RCLONE_HTTP_PORT} (root 4:4/songs)")
+    log_path = os.path.expanduser("~/.player/rclone-http.log")
+    log_file = open(log_path, "ab")
+    try:
+        _RCLONE_HTTP_PROC = subprocess.Popen(
+            ["rclone", "--config", RCLONE_CONFIG, "serve", "http", "4:4/songs",
+             "--addr", f"0.0.0.0:{RCLONE_HTTP_PORT}", "--read-only"],
+            stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
+            env=ENV, cwd=os.path.expanduser("~"), start_new_session=True
+        )
+    except Exception:
+        log_file.close()
+        raise
+    log_file.close()
+    for _ in range(30):
+        if _RCLONE_HTTP_PROC.poll() is not None:
+            log(f"LOCAL AUDIO SERVER FAILED — see {log_path}")
+            return False
+        try:
+            probe = http.client.HTTPConnection("127.0.0.1", RCLONE_HTTP_PORT, timeout=1)
+            probe.request("HEAD", "/")
+            response = probe.getresponse()
+            response.read()
+            probe.close()
+            if response.status < 500:
+                log(f"LOCAL AUDIO SERVER READY — port {RCLONE_HTTP_PORT}")
+                return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    log(f"LOCAL AUDIO SERVER NOT READY — check {log_path}")
+    return False
+
 
 if __name__ == '__main__':
     signal.signal(signal.SIGINT, _shutdown); signal.signal(signal.SIGTERM, _shutdown)
@@ -847,6 +917,10 @@ if __name__ == '__main__':
     elif os.environ.get("PLAYER_ADMIN_PASSWORD"):
         print("🔐 Admin password loaded from PLAYER_ADMIN_PASSWORD", flush=True)
     print(f"📡 Live playback log: {PLAYER_LOG}", flush=True)
+    try:
+        start_local_rclone_server()
+    except Exception as exc:
+        log(f"LOCAL AUDIO SERVER START FAILED: {type(exc).__name__}: {exc}")
     threading.Thread(target=tail_player_log, daemon=True, name="player-log-tail").start()
     threading.Thread(target=_scheduled_playback_loop, daemon=True, name="scheduled-playback").start()
     log("SCHEDULER READY — Asia/Kolkata time; scheduled playback interrupts current playback")
