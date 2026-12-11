@@ -6,9 +6,16 @@ set -o pipefail
 # Google Home identity is stable; its DHCP IP may change.
 GOOGLE_HOME_MAC="${GOOGLE_HOME_MAC:-ac:67:84:3a:57:ce}"
 DEVICE_IP=""
-RCLONE_CFG="/sdcard/Download/rclone.conf"
-REMOTE="4"
-BASE_PATH="4/songs"
+RCLONE_CFG="${RCLONE_CONFIG:-/sdcard/Download/rclone.conf}"
+# Box is the primary library. Set PLAYER_RCLONE_REMOTE=4 and
+# PLAYER_RCLONE_PATH=4/songs to switch back to the existing Drive library.
+REMOTE="${PLAYER_RCLONE_REMOTE:-box}"
+BASE_PATH="${PLAYER_RCLONE_PATH:-}"
+RCLONE_ROOT="${REMOTE}:${BASE_PATH}"
+rclone_path() {
+    local root="${RCLONE_ROOT%/}"
+    if [ -n "${1:-}" ]; then printf "%s/%s" "$root" "$1"; else printf "%s" "$root"; fi
+}
 BASE_URL="https://rclone-proxy.render-left067.workers.dev"
 ROOT_LABEL="🎵 (Root Songs)"
 
@@ -258,8 +265,8 @@ build_cache() {
     key=$(key_of "$folder")
     out="$CACHE_DIR/songs_${key}.tsv"
     tmp="${out}.tmp.$$"
-    rpath="${REMOTE}:${BASE_PATH}/${folder}/"
-    [ "$folder" = "$ROOT_LABEL" ] && rpath="${REMOTE}:${BASE_PATH}/"
+    rpath="$(rclone_path "$folder")/"
+    [ "$folder" = "$ROOT_LABEL" ] && rpath="$(rclone_path)/"
 
     local stream_base stream_prefix
     stream_base="$(get_stream_base_url)"
@@ -323,12 +330,12 @@ cmd_folders() {
     local out="$CACHE_DIR/folders.txt" force="$1"
     if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt "$CACHE_TTL" ]; then
         local dirs_tmp="${out}.dirs.$$" files_tmp="${out}.files.$$" sorted_tmp="${out}.sorted.$$"
-        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --dirs-only 2>/dev/null > "$dirs_tmp"; then
+        if ! rclone --config "$RCLONE_CFG" lsf "$(rclone_path)/" --dirs-only 2>/dev/null > "$dirs_tmp"; then
             rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
             [ -f "$out" ] && cat "$out"
             return 0
         fi
-        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --files-only 2>/dev/null > "$files_tmp"; then
+        if ! rclone --config "$RCLONE_CFG" lsf "$(rclone_path)/" --files-only 2>/dev/null > "$files_tmp"; then
             rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
             [ -f "$out" ] && cat "$out"
             return 0
@@ -367,7 +374,7 @@ cmd_urls()  { ensure_cache "$1" "$2"; cut -f2 "$CACHE_DIR/songs_$(key_of "$1").t
 cmd_search() {
     local out="$CACHE_DIR/all.txt" tmp="${CACHE_DIR}/all.txt.tmp.$$"
     if [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt 1800 ]; then
-        if rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --recursive --files-only 2>/dev/null > "$tmp"; then
+        if rclone --config "$RCLONE_CFG" lsf "$(rclone_path)/" --recursive --files-only 2>/dev/null > "$tmp"; then
             mv "$tmp" "$out"
         else
             rm -f "$tmp"
@@ -945,8 +952,8 @@ build_cache() {
     key=$(key_of "$folder")
     out="$CACHE_DIR/songs_${key}.tsv"
     tmp="${out}.tmp.$$"
-    rpath="${REMOTE}:${BASE_PATH}/${folder}/"
-    [ "$folder" = "$ROOT_LABEL" ] && rpath="${REMOTE}:${BASE_PATH}/"
+    rpath="$(rclone_path "$folder")/"
+    [ "$folder" = "$ROOT_LABEL" ] && rpath="$(rclone_path)/"
 
     local stream_base stream_prefix
     stream_base="$(get_stream_base_url)"
@@ -1010,12 +1017,12 @@ cmd_folders() {
     local out="$CACHE_DIR/folders.txt" force="$1"
     if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt "$CACHE_TTL" ]; then
         local dirs_tmp="${out}.dirs.$$" files_tmp="${out}.files.$$" sorted_tmp="${out}.sorted.$$"
-        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --dirs-only 2>/dev/null > "$dirs_tmp"; then
+        if ! rclone --config "$RCLONE_CFG" lsf "$(rclone_path)/" --dirs-only 2>/dev/null > "$dirs_tmp"; then
             rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
             [ -f "$out" ] && cat "$out"
             return 0
         fi
-        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --files-only 2>/dev/null > "$files_tmp"; then
+        if ! rclone --config "$RCLONE_CFG" lsf "$(rclone_path)/" --files-only 2>/dev/null > "$files_tmp"; then
             rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
             [ -f "$out" ] && cat "$out"
             return 0
@@ -1054,7 +1061,7 @@ cmd_urls()  { ensure_cache "$1" "$2"; cut -f2 "$CACHE_DIR/songs_$(key_of "$1").t
 cmd_search() {
     local out="$CACHE_DIR/all.txt" tmp="${CACHE_DIR}/all.txt.tmp.$$"
     if [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt 1800 ]; then
-        if rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --recursive --files-only 2>/dev/null > "$tmp"; then
+        if rclone --config "$RCLONE_CFG" lsf "$(rclone_path)/" --recursive --files-only 2>/dev/null > "$tmp"; then
             mv "$tmp" "$out"
         else
             rm -f "$tmp"
@@ -1634,8 +1641,8 @@ build_cache() {
     key=$(key_of "$folder")
     out="$CACHE_DIR/songs_${key}.tsv"
     tmp="${out}.tmp.$$"
-    rpath="${REMOTE}:${BASE_PATH}/${folder}/"
-    [ "$folder" = "$ROOT_LABEL" ] && rpath="${REMOTE}:${BASE_PATH}/"
+    rpath="$(rclone_path "$folder")/"
+    [ "$folder" = "$ROOT_LABEL" ] && rpath="$(rclone_path)/"
 
     local stream_base stream_prefix
     stream_base="$(get_stream_base_url)"
@@ -1699,12 +1706,12 @@ cmd_folders() {
     local out="$CACHE_DIR/folders.txt" force="$1"
     if [ "$force" = "refresh" ] || [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt "$CACHE_TTL" ]; then
         local dirs_tmp="${out}.dirs.$$" files_tmp="${out}.files.$$" sorted_tmp="${out}.sorted.$$"
-        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --dirs-only 2>/dev/null > "$dirs_tmp"; then
+        if ! rclone --config "$RCLONE_CFG" lsf "$(rclone_path)/" --dirs-only 2>/dev/null > "$dirs_tmp"; then
             rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
             [ -f "$out" ] && cat "$out"
             return 0
         fi
-        if ! rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --files-only 2>/dev/null > "$files_tmp"; then
+        if ! rclone --config "$RCLONE_CFG" lsf "$(rclone_path)/" --files-only 2>/dev/null > "$files_tmp"; then
             rm -f "$dirs_tmp" "$files_tmp" "$sorted_tmp"
             [ -f "$out" ] && cat "$out"
             return 0
@@ -1743,7 +1750,7 @@ cmd_urls()  { ensure_cache "$1" "$2"; cut -f2 "$CACHE_DIR/songs_$(key_of "$1").t
 cmd_search() {
     local out="$CACHE_DIR/all.txt" tmp="${CACHE_DIR}/all.txt.tmp.$$"
     if [ ! -f "$out" ] || [ $(( $(date +%s) - $(stat -c %Y "$out") )) -gt 1800 ]; then
-        if rclone --config "$RCLONE_CFG" lsf "${REMOTE}:${BASE_PATH}/" --recursive --files-only 2>/dev/null > "$tmp"; then
+        if rclone --config "$RCLONE_CFG" lsf "$(rclone_path)/" --recursive --files-only 2>/dev/null > "$tmp"; then
             mv "$tmp" "$out"
         else
             rm -f "$tmp"
