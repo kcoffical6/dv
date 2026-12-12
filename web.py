@@ -139,7 +139,7 @@ def _scheduled_playback_loop():
                         dayq = os.path.expanduser("~/.player/day_queue.txt")
                         with open(dayq, "w", encoding="utf-8") as f:
                             for fld, url in all_urls:
-                                f.write(f"{fld}\\t{url}\\n")
+                                f.write(f"{fld}\t{url}\n")
                         log(f"SCHEDULE TRIGGER: {collection_day} collection — {len(all_urls)} songs from {len(folders)} folders at {clock} IST — interrupting current playback")
                         try:
                             _spawn(["_run_day_queue"], clear_queues=True)
@@ -488,7 +488,7 @@ class H(BaseHTTPRequestHandler):
                 index = raw_index if single else '0'
                 if not folder or day not in ('everyday','monday','tuesday','wednesday','thursday','friday','saturday','sunday'):
                     return self._json({'ok': False, 'error': 'Choose a folder option and valid day'}, 400)
-                if not re.fullmatch(r'(?:[01]\\d|2[0-3]):[0-5]\\d', clock):
+                if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', clock):
                     return self._json({'ok': False, 'error': 'Time must be HH:MM'}, 400)
                 if day_collection:
                     if raw_index != 'folder':
