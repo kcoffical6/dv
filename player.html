@@ -1119,13 +1119,20 @@ async function loadRuleFolders(){
   const folders=await get('/api/folders'),sel=document.getElementById('rule-folder');
   if(!sel)return;
   const current=sel.value;
-  sel.innerHTML=(folders||[]).map(f=>'<option value="'+esc(f)+'">'+esc(f)+'</option>').join('');
+  sel.innerHTML='<option value="__day_folders__">All folders assigned to this day (shuffle)</option>'+
+    (folders||[]).map(f=>'<option value="'+esc(f)+'">'+esc(f)+'</option>').join('');
   if(current&&[...sel.options].some(o=>o.value===current))sel.value=current;
   await loadRuleSongs();
 }
 async function loadRuleSongs(){
   const folder=document.getElementById('rule-folder').value,sel=document.getElementById('rule-song');
   if(!folder){sel.innerHTML='<option value="folder">Select a folder first</option>';return;}
+  if(folder==='__day_folders__'){
+    sel.innerHTML='<option value="folder">All songs — shuffled across assigned folders</option>';
+    sel.disabled=true;
+    return;
+  }
+  sel.disabled=false;
   const songs=await get('/api/songs?folder='+encodeURIComponent(folder));
   sel.innerHTML='<option value="folder">Entire folder, from the first song</option>'+
     (songs||[]).map((s,i)=>'<option value="'+i+'">'+(i+1)+'. '+esc(s)+'</option>').join('');
@@ -1134,7 +1141,10 @@ async function loadTimedRules(){
   const data=await get('/api/schedule'),rules=Array.isArray(data.playback_rules)?data.playback_rules:[],box=document.getElementById('timed-rules');
   if(!rules.length){box.innerHTML='<div class="empty">No timed schedules yet.</div>';return;}
   const names={everyday:'Every day',monday:'Every Monday',tuesday:'Every Tuesday',wednesday:'Every Wednesday',thursday:'Every Thursday',friday:'Every Friday',saturday:'Every Saturday',sunday:'Every Sunday'};
-  box.innerHTML=rules.map(r=>'<div class="timed-rule"><div class="rule-main"><div class="rule-time">'+esc(r.time||'')+' · '+esc(names[r.day]||r.day||'')+'</div><div class="rule-desc">'+esc(r.song||r.folder||'')+'<br>'+esc(r.folder||'')+'</div></div><div class="rule-actions"><button onclick="toggleTimedRule(\''+r.id+'\','+(!r.enabled)+')">'+(r.enabled?'On':'Off')+'</button><button class="delete" onclick="deleteTimedRule(\''+r.id+'\')">Delete</button></div></div>').join('');
+  box.innerHTML=rules.map(r=>{
+    const desc=r.mode==='day_collection'?'All folders assigned to '+(names[r.day]||r.day)+' — shuffled':(r.song||r.folder||'');
+    return '<div class="timed-rule"><div class="rule-main"><div class="rule-time">'+esc(r.time||'')+' · '+esc(names[r.day]||r.day||'')+'</div><div class="rule-desc">'+esc(desc)+'</div></div><div class="rule-actions"><button onclick="toggleTimedRule(\\''+r.id+'\\','+(!r.enabled)+')">'+(r.enabled?'On':'Off')+'</button><button class="delete" onclick="deleteTimedRule(\\''+r.id+'\\')">Delete</button></div></div>';
+  }).join('');
 }
 async function addTimedRule(){
   const folder=document.getElementById('rule-folder').value,day=document.getElementById('rule-day').value,time=document.getElementById('rule-time').value,index=document.getElementById('rule-song').value||'folder';
