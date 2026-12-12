@@ -114,24 +114,28 @@ def _scheduled_playback_loop():
                         runs[rule_id] = run_key
                         _write_schedule_runs(runs)
                     folder, index = str(rule.get("folder", "")).strip(), str(rule.get("index", "0"))
-                    if rule.get("mode") == "day_collection":
-                        collection_day = day if rule.get("day") == "everyday" else str(rule.get("day", day))
-                        sched = _read_schedule()
-                        folders = sched.get(collection_day, [])
-                        if not isinstance(folders, list) or not folders:
-                            log(f"SCHEDULE SKIPPED: no folders assigned to {collection_day}")
+                    if rule.get("mode") in ("day_collection", "selected_folders"):
+                        if rule.get("mode") == "day_collection":
+                            collection_day = day if rule.get("day") == "everyday" else str(rule.get("day", day))
+                            sched = _read_schedule()
+                            folders = sched.get(collection_day, [])
+                            collection_label = collection_day + " assigned folders"
+                        else:
+                            folders = rule.get("folders", [])
+                            collection_label = "selected folders"
+                        available = [x for x in run_out(["folders"], 20).splitlines() if x]
+                        folders = [str(x).strip() for x in folders if str(x).strip() in available]
+                        if not folders:
+                            log(f"SCHEDULE SKIPPED: no valid folders for {collection_label}")
                             continue
                         all_urls = []
                         for fld in folders:
-                            fld = str(fld).strip()
-                            if not fld:
-                                continue
                             urls = run_out(["urls", fld], timeout=20).strip().splitlines()
                             for url in urls:
                                 if url.strip():
                                     all_urls.append((fld, url.strip()))
                         if not all_urls:
-                            log(f"SCHEDULE SKIPPED: no songs found in {collection_day} folders")
+                            log(f"SCHEDULE SKIPPED: no songs found in {collection_label}")
                             continue
                         import random as _random
                         _random.shuffle(all_urls)
@@ -140,7 +144,7 @@ def _scheduled_playback_loop():
                         with open(dayq, "w", encoding="utf-8") as f:
                             for fld, url in all_urls:
                                 f.write(f"{fld}\t{url}\n")
-                        log(f"SCHEDULE TRIGGER: {collection_day} collection — {len(all_urls)} songs from {len(folders)} folders at {clock} IST — interrupting current playback")
+                        log(f"SCHEDULE TRIGGER: {collection_label} — {len(all_urls)} songs from {len(folders)} folders at {clock} IST — interrupting current playback")
                         try:
                             _spawn(["_run_day_queue"], clear_queues=True)
                         except Exception as exc:
@@ -481,31 +485,40 @@ class H(BaseHTTPRequestHandler):
                 return self._json({'ok': True})
 
             if p == '/api/schedule/rule-add':
-                folder = form.get('folder', [''])[0].strip()
+                selected_folders = list(dict.fromkeys(x.strip() for x in form.get('folder', []) if x.strip()))
+                folder = selected_folders[0] if selected_folders else ''
                 day = form.get('day', [''])[0].strip().lower()
                 clock = form.get('time', [''])[0].strip()
                 raw_index = form.get('index', ['folder'])[0].strip()
-                day_collection = folder == '__day_folders__'
-                single = raw_index != 'folder' and not day_collection
+                day_collection = selected_folders == ['__day_folders__']
+                multi_folders = len(selected_folders) > 1
+                selected_mode = multi_folders and '__day_folders__' not in selected_folders
+                single = raw_index != 'folder' and not day_collection and not selected_mode
                 index = raw_index if single else '0'
-                if not folder or day not in ('everyday','monday','tuesday','wednesday','thursday','friday','saturday','sunday'):
-                    return self._json({'ok': False, 'error': 'Choose a folder option and valid day'}, 400)
+                if not selected_folders or day not in ('everyday','monday','tuesday','wednesday','thursday','friday','saturday','sunday'):
+                    return self._json({'ok': False, 'error': 'Choose one or more folders and a valid day'}, 400)
+                if '__day_folders__' in selected_folders and not day_collection:
+                    return self._json({'ok': False, 'error': 'Use the day-folder option by itself, not with other folders'}, 400)
                 if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', clock):
                     return self._json({'ok': False, 'error': 'Time must be HH:MM'}, 400)
+                available = [x for x in run_out(['folders'], 20).splitlines() if x]
                 if day_collection:
-                    if raw_index != 'folder':
-                        return self._json({'ok': False, 'error': 'Day collection always plays the full shuffled playlist'}, 400)
                     sched = _read_schedule()
                     check_days = ('monday','tuesday','wednesday','thursday','friday','saturday','sunday') if day == 'everyday' else (day,)
                     if not any(isinstance(sched.get(d), list) and sched.get(d) for d in check_days):
                         return self._json({'ok': False, 'error': 'No folders are assigned to the selected day'}, 400)
                     songs = []
+                elif selected_mode:
+                    if raw_index != 'folder':
+                        return self._json({'ok': False, 'error': 'Multiple folders always play all songs shuffled'}, 400)
+                    if any(f not in available for f in selected_folders):
+                        return self._json({'ok': False, 'error': 'One or more selected folders were not found'}, 404)
+                    songs = []
                 else:
-                    if not index.isdigit():
-                        return self._json({'ok': False, 'error': 'Invalid song selection'}, 400)
-                    available = [x for x in run_out(['folders'], 20).splitlines() if x]
                     if folder not in available:
                         return self._json({'ok': False, 'error': 'Folder not found'}, 404)
+                    if not index.isdigit():
+                        return self._json({'ok': False, 'error': 'Invalid song selection'}, 400)
                     songs = [x for x in run_out(['songs', folder], 20).splitlines() if x]
                     if not songs or int(index) >= len(songs):
                         return self._json({'ok': False, 'error': 'Selected song is not available'}, 404)
@@ -522,9 +535,11 @@ class H(BaseHTTPRequestHandler):
                     if existing.get('time') == clock and requested_days.intersection(existing_days):
                         return self._json({'ok': False, 'error': 'Another enabled schedule already uses this time on an overlapping day'}, 409)
                 rule = {'id': secrets.token_hex(6), 'day': day, 'time': clock,
-                        'folder': folder, 'index': index,
-                        'song': 'All assigned day folders — shuffled' if day_collection else songs[int(index)],
-                        'mode': 'day_collection' if day_collection else 'single_folder',
+                        'folder': folder, 'folders': selected_folders if selected_mode else [],
+                        'index': index,
+                        'song': ('All assigned day folders — shuffled' if day_collection else
+                                 (' + '.join(selected_folders) + ' — all songs shuffled' if selected_mode else songs[int(index)])),
+                        'mode': 'day_collection' if day_collection else ('selected_folders' if selected_mode else 'single_folder'),
                         'single': single, 'enabled': True}
                 rules.append(rule)
                 _write_schedule(sched)
