@@ -318,7 +318,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
           <input id="rule-time" type="time" value="06:00">
         </label>
         <label>Folder
-          <select id="rule-folder" onchange="loadRuleSongs()"><option value="">Loading folders...</option></select>
+          <select id="rule-folder" multiple size="5" onchange="loadRuleSongs()" aria-label="Select one or more folders"><option value="">Loading folders...</option></select><small style="color:var(--text-mute);font-size:11px;">Select multiple folders to combine and shuffle all songs.</small>
         </label>
         <label>Play
           <select id="rule-song"><option value="folder">Entire folder, from the first song</option></select>
@@ -1118,22 +1118,27 @@ function switchView(v){
 async function loadRuleFolders(){
   const folders=await get('/api/folders'),sel=document.getElementById('rule-folder');
   if(!sel)return;
-  const current=sel.value;
+  const current=[...sel.selectedOptions].map(o=>o.value);
   sel.innerHTML='<option value="__day_folders__">All folders assigned to this day (shuffle)</option>'+
     (folders||[]).map(f=>'<option value="'+esc(f)+'">'+esc(f)+'</option>').join('');
-  if(current&&[...sel.options].some(o=>o.value===current))sel.value=current;
+  current.forEach(value=>{const option=[...sel.options].find(o=>o.value===value);if(option)option.selected=true;});
+  if(!current.length && sel.options.length>1)sel.options[1].selected=true;
   await loadRuleSongs();
 }
 async function loadRuleSongs(){
-  const folder=document.getElementById('rule-folder').value,sel=document.getElementById('rule-song');
-  if(!folder){sel.innerHTML='<option value="folder">Select a folder first</option>';return;}
-  if(folder==='__day_folders__'){
-    sel.innerHTML='<option value="folder">All songs — shuffled across assigned folders</option>';
-    sel.disabled=true;
-    return;
+  const selFolder=document.getElementById('rule-folder'),sel=document.getElementById('rule-song');
+  const selected=[...selFolder.selectedOptions].map(o=>o.value).filter(Boolean);
+  if(!selected.length){sel.innerHTML='<option value="folder">Select one or more folders first</option>';sel.disabled=true;return;}
+  if(selected.includes('__day_folders__')){
+    sel.innerHTML='<option value="folder">All songs — shuffled across folders assigned to this day</option>';
+    sel.disabled=true;return;
+  }
+  if(selected.length>1){
+    sel.innerHTML='<option value="folder">All songs — shuffled across '+selected.length+' selected folders</option>';
+    sel.disabled=true;return;
   }
   sel.disabled=false;
-  const songs=await get('/api/songs?folder='+encodeURIComponent(folder));
+  const songs=await get('/api/songs?folder='+encodeURIComponent(selected[0]));
   sel.innerHTML='<option value="folder">Entire folder, from the first song</option>'+
     (songs||[]).map((s,i)=>'<option value="'+i+'">'+(i+1)+'. '+esc(s)+'</option>').join('');
 }
@@ -1142,14 +1147,16 @@ async function loadTimedRules(){
   if(!rules.length){box.innerHTML='<div class="empty">No timed schedules yet.</div>';return;}
   const names={everyday:'Every day',monday:'Every Monday',tuesday:'Every Tuesday',wednesday:'Every Wednesday',thursday:'Every Thursday',friday:'Every Friday',saturday:'Every Saturday',sunday:'Every Sunday'};
   box.innerHTML=rules.map(r=>{
-    const desc=r.mode==='day_collection'?'All folders assigned to '+(names[r.day]||r.day)+' — shuffled':(r.song||r.folder||'');
+    const desc=r.mode==='day_collection'?'All folders assigned to '+(names[r.day]||r.day)+' — shuffled':(r.mode==='selected_folders'?(r.folders||[]).join(' + ')+' — all songs shuffled':(r.song||r.folder||''));
     return '<div class="timed-rule"><div class="rule-main"><div class="rule-time">'+esc(r.time||'')+' · '+esc(names[r.day]||r.day||'')+'</div><div class="rule-desc">'+esc(desc)+'</div></div><div class="rule-actions"><button onclick="toggleTimedRule(\''+r.id+'\','+(!r.enabled)+')">'+(r.enabled?'On':'Off')+'</button><button class="delete" onclick="deleteTimedRule(\''+r.id+'\')">Delete</button></div></div>';
   }).join('');
 }
 async function addTimedRule(){
-  const folder=document.getElementById('rule-folder').value,day=document.getElementById('rule-day').value,time=document.getElementById('rule-time').value,index=document.getElementById('rule-song').value||'folder';
-  if(!folder||!time){toast('Choose folder and time',true);return;}
-  const body='folder='+encodeURIComponent(folder)+'&day='+encodeURIComponent(day)+'&time='+encodeURIComponent(time)+'&index='+encodeURIComponent(index);
+  const selected=[...document.getElementById('rule-folder').selectedOptions].map(o=>o.value).filter(Boolean);
+  const day=document.getElementById('rule-day').value,time=document.getElementById('rule-time').value,index=document.getElementById('rule-song').value||'folder';
+  if(!selected.length||!time){toast('Choose one or more folders and a time',true);return;}
+  if(selected.includes('__day_folders__')&&selected.length>1){toast('Choose the day-folder option by itself',true);return;}
+  const body=new URLSearchParams();selected.forEach(folder=>body.append('folder',folder));body.append('day',day);body.append('time',time);body.append('index',index);
   const r=await fetch('/api/schedule/rule-add',{method:'POST',headers:adminHeaders(),body}),j=await r.json();
   if(!j.ok){toast(j.error||'Could not add schedule',true);return;}
   toast('Schedule added');await loadTimedRules();
