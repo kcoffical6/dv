@@ -327,7 +327,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
         </label>
         <label>Choose folders
           <div class="folder-picker">
-            <select id="rule-folder" aria-label="Choose a folder"><option value="">Loading folders...</option></select>
+            <select id="rule-folder" aria-label="Choose a folder" onchange="handleRuleFolderChange()"><option value="">Loading folders...</option></select>
             <button type="button" class="folder-add-btn" onclick="addSelectedRuleFolder()">＋ Add</button>
           </div>
           <small style="color:var(--text-mute);font-size:11px;">Add folders one by one. Your selected folders stay visible below.</small>
@@ -1138,6 +1138,14 @@ async function loadRuleFolders(){
   renderSelectedRuleFolders();
   await loadRuleSongs();
 }
+function handleRuleFolderChange(){
+  const sel=document.getElementById('rule-folder');
+  if(sel?.value==='__day_folders__'){
+    RULE_SELECTED_FOLDERS=['__day_folders__'];
+    renderSelectedRuleFolders();
+    loadRuleSongs();
+  }
+}
 function renderSelectedRuleFolders(){
   const box=document.getElementById('rule-selected-folders');
   if(!box)return;
@@ -1192,9 +1200,18 @@ async function loadTimedRules(){
   }).join('');
 }
 async function addTimedRule(){
+  const folderSelect=document.getElementById('rule-folder');
   const selected=[...RULE_SELECTED_FOLDERS];
+  // Also accept the current dropdown value, so the special day-folder option
+  // works even when the user presses Add Schedule without pressing ＋ Add.
+  if(folderSelect?.value==='__day_folders__'){
+    selected.splice(0,selected.length,'__day_folders__');
+  }else if(folderSelect?.value && !selected.includes(folderSelect.value)){
+    selected.push(folderSelect.value);
+  }
   const day=document.getElementById('rule-day').value,time=document.getElementById('rule-time').value,index=document.getElementById('rule-song').value||'folder';
-  if(!selected.length||!time){toast('Choose one or more folders and a time',true);return;}
+  if(!time){toast('Choose a time',true);return;}
+  if(!selected.length){toast('Choose a folder or the day-folder option',true);return;}
   if(selected.includes('__day_folders__')&&selected.length>1){toast('Choose the day-folder option by itself',true);return;}
   const body=new URLSearchParams();selected.forEach(folder=>body.append('folder',folder));body.append('day',day);body.append('time',time);body.append('index',index);
   const r=await fetch('/api/schedule/rule-add',{method:'POST',headers:adminHeaders(),body}),j=await r.json();
