@@ -1143,7 +1143,7 @@ async function loadTimedRules(){
   const names={everyday:'Every day',monday:'Every Monday',tuesday:'Every Tuesday',wednesday:'Every Wednesday',thursday:'Every Thursday',friday:'Every Friday',saturday:'Every Saturday',sunday:'Every Sunday'};
   box.innerHTML=rules.map(r=>{
     const desc=r.mode==='day_collection'?'All folders assigned to '+(names[r.day]||r.day)+' — shuffled':(r.song||r.folder||'');
-    return '<div class="timed-rule"><div class="rule-main"><div class="rule-time">'+esc(r.time||'')+' · '+esc(names[r.day]||r.day||'')+'</div><div class="rule-desc">'+esc(desc)+'</div></div><div class="rule-actions"><button onclick="toggleTimedRule(\\''+r.id+'\\','+(!r.enabled)+')">'+(r.enabled?'On':'Off')+'</button><button class="delete" onclick="deleteTimedRule(\\''+r.id+'\\')">Delete</button></div></div>';
+    return '<div class="timed-rule"><div class="rule-main"><div class="rule-time">'+esc(r.time||'')+' · '+esc(names[r.day]||r.day||'')+'</div><div class="rule-desc">'+esc(desc)+'</div></div><div class="rule-actions"><button onclick="toggleTimedRule(\''+r.id+'\','+(!r.enabled)+')">'+(r.enabled?'On':'Off')+'</button><button class="delete" onclick="deleteTimedRule(\''+r.id+'\')">Delete</button></div></div>';
   }).join('');
 }
 async function addTimedRule(){
