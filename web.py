@@ -260,7 +260,9 @@ def _spawn(args, clear_queues=False):
             except FileNotFoundError: pass
 
         if clear_queues:
-            for queue_name in ("queue.txt", "queue_songs.txt", "day_queue.txt"):
+            # Keep the freshly prepared day playlist when starting scheduled day playback.
+            queue_names = ("queue.txt", "queue_songs.txt") if args and args[0] == "_run_day_queue" else ("queue.txt", "queue_songs.txt", "day_queue.txt")
+            for queue_name in queue_names:
                 queue_path = os.path.expanduser("~/.player/" + queue_name)
                 try: os.remove(queue_path)
                 except FileNotFoundError: pass
