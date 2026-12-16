@@ -738,7 +738,36 @@ class H(BaseHTTPRequestHandler):
                 return self._json({'ok': False, 'error': 'Admin authentication required'}, 401)
 
             if p.startswith('/4/songs') or p.startswith('/songs'): return self.proxy_rclone()
-            
+
+            if p == '/manifest.webmanifest':
+                body = open(os.path.join(BASE_DIR, 'manifest.webmanifest'), 'rb').read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/manifest+json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-cache')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if p == '/service-worker.js':
+                body = open(os.path.join(BASE_DIR, 'service-worker.js'), 'rb').read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/javascript; charset=utf-8')
+                self.send_header('Service-Worker-Allowed', '/')
+                self.send_header('Cache-Control', 'no-cache')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if p == '/app-icon.svg':
+                body = open(os.path.join(BASE_DIR, 'app-icon.svg'), 'rb').read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/svg+xml')
+                self.send_header('Cache-Control', 'public, max-age=86400')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
             if p == '/': return self._html(open(HTML_PATH).read().replace("__WORKER_URL__", WORKER_URL))
             
             if p == '/api/duration':
