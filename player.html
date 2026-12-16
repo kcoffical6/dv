@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#0a0e14">
+<meta name="theme-color" content="#080b12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hall Music">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/app-icon.svg">
 <title>Hall Music Player</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -95,7 +101,7 @@ body::before{content:'';position:fixed;top:0;left:0;right:0;height:400px;backgro
 .progress-time{ display: none; justify-content: space-between; font-size: 11px; color: var(--text-dim); margin-bottom: 12px; font-weight: 500; }
 .progress-time.show{ display: flex; }
 
-</style>
+ .install-app-btn{display:inline-flex;align-items:center;justify-content:center;font-size:17px;background:linear-gradient(145deg,rgba(85,230,165,.18),rgba(56,189,248,.12));border-color:rgba(85,230,165,.35);}\n</style>
 
 <style>
 .days-view{padding-bottom:20px;}
@@ -294,6 +300,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
       <button class="icon-btn" id="queue-btn" onclick="openQueueModal()" title="Play Queue">📋</button>
       <button class="icon-btn" id="ip-btn" onclick="openIPModal()" title="IP Change">⚙️</button>
       <button class="icon-btn" id="langbtn" onclick="toggleLang()">ಕನ</button>
+      <button class="icon-btn install-app-btn" id="install-app-btn" onclick="installPlayerApp()" title="Install Hall Music App" aria-label="Install app">⬇️</button>
     </div>
   </div>
 </div>
@@ -1422,4 +1429,38 @@ document.addEventListener('click', function unlock() {
 }, { once: true });
 </script>
 <button id="phone-play-btn" onclick="document.getElementById('audio').play(); this.style.display='none';">▶ Play on Phone</button>
+<script>
+let deferredInstallPrompt = null;
+const installAppButton = document.getElementById("install-app-btn");
+window.addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  if (installAppButton) installAppButton.style.display = "inline-flex";
+});
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  if (installAppButton) installAppButton.style.display = "none";
+  if (typeof toast === "function") toast("Hall Music installed successfully");
+});
+async function installPlayerApp() {
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    const result = await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    if (result && result.outcome === "accepted" && typeof toast === "function") toast("Installing Hall Music...");
+    return;
+  }
+  if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) {
+    if (typeof toast === "function") toast("Hall Music is already installed");
+    return;
+  }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const message = ios ? "To install: tap Share, then Add to Home Screen." : "Use your browser menu and choose Install app or Add to Home screen. Open this page over HTTPS for installation.";
+  if (typeof toast === "function") toast(message); else alert(message);
+}
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js").catch(error => console.warn("App cache unavailable:", error)));
+}
+if (installAppButton) installAppButton.style.display = "inline-flex";
+</script>
 </body></html>
